@@ -29,6 +29,10 @@ import Gallery from "@/pages/Gallery";
 import Admissions from "@/pages/Admissions";
 import Transport from "@/pages/Transport";
 import Contact from "@/pages/Contact";
+import StudentPortal from "@/pages/StudentPortal";
+import ErpLogin from "@/pages/erp/ErpLogin";
+import ErpHome from "@/pages/erp/ErpHome";
+import ErpStudents from "@/pages/erp/ErpStudents";
 
 const queryClient = new QueryClient();
 const isNative = Capacitor.isNativePlatform();
@@ -47,28 +51,38 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
 
 function AppRouter() {
   if (isNative) {
-    // Native APK Routing Scheme: Direct into Admin Portal (Admissions List + Seat Controller + Chat Settings)
+    // Native APK Routing Scheme: Direct into Admin Portal alongside /erp routes
     return (
-      <AdminLayout>
-        <Switch>
-          <Route path="/" component={Dashboard} />
-          <Route path="/seats" component={SeatController} />
-          <Route path="/messages" component={WebsiteMessages} />
-          <Route path="/notices">
-            <WebsiteMessages initialTab="notices" />
-          </Route>
-          <Route path="/chat-settings" component={ChatSettings} />
-          <Route path="/settings" component={AppSettings} />
-          {/* Fallback to Dashboard for unknown routes on APK */}
-          <Route>
-            <Redirect to="/" />
-          </Route>
-        </Switch>
-      </AdminLayout>
+      <Switch>
+        <Route path="/erp/login" component={ErpLogin} />
+        <Route path="/erp/students" component={ErpStudents} />
+        <Route path="/erp" component={ErpHome} />
+        <Route path="/erp/:rest*">
+          <Redirect to="/erp" />
+        </Route>
+        <Route>
+          <AdminLayout>
+            <Switch>
+              <Route path="/" component={Dashboard} />
+              <Route path="/seats" component={SeatController} />
+              <Route path="/messages" component={WebsiteMessages} />
+              <Route path="/notices">
+                <WebsiteMessages initialTab="notices" />
+              </Route>
+              <Route path="/chat-settings" component={ChatSettings} />
+              <Route path="/settings" component={AppSettings} />
+              {/* Fallback to Dashboard for unknown routes on APK */}
+              <Route>
+                <Redirect to="/" />
+              </Route>
+            </Switch>
+          </AdminLayout>
+        </Route>
+      </Switch>
     );
   }
 
-  // Web Browser Routing Scheme: Serves public pages + admin portals on '/admin' subroutes
+  // Web Browser Routing Scheme: Serves public pages + /erp + admin portals on '/admin' subroutes
   return (
     <Switch>
       {/* Public Pages */}
@@ -121,6 +135,19 @@ function AppRouter() {
         <PublicLayout>
           <Contact />
         </PublicLayout>
+      </Route>
+      <Route path="/student-portal">
+        <PublicLayout>
+          <StudentPortal />
+        </PublicLayout>
+      </Route>
+
+      {/* Scoped School ERP Routes */}
+      <Route path="/erp/login" component={ErpLogin} />
+      <Route path="/erp/students" component={ErpStudents} />
+      <Route path="/erp" component={ErpHome} />
+      <Route path="/erp/:rest*">
+        <Redirect to="/erp" />
       </Route>
 
       {/* Web Admin Portal Subroutes */}

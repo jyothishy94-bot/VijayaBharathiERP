@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { Users, Armchair, Shield, Sparkles, Cloud, Wifi, MessageSquare, Mail, Settings, KeyRound, Eye, EyeOff, X, RefreshCw } from "lucide-react";
+import { Users, Armchair, Shield, Sparkles, Cloud, Wifi, MessageSquare, Mail, Settings, KeyRound, Eye, EyeOff, X, RefreshCw, GraduationCap } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { useToast } from "@/hooks/use-toast";
@@ -285,6 +285,13 @@ export function AdminLayout({ children }: AdminLayoutProps) {
               </Link>
             );
           })}
+
+          <Link href="/erp">
+            <div className="mt-2 flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer transition-all duration-200 text-amber-300 bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20">
+              <GraduationCap className="w-5 h-5 shrink-0" />
+              <span className="font-semibold">School ERP</span>
+            </div>
+          </Link>
         </nav>
 
         {/* Footer / System Status */}
@@ -314,9 +321,17 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             </div>
             <span className="font-bold tracking-tight text-white">VBHS Admin</span>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-950/30 px-2 py-1 rounded-full border border-emerald-900/30">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Cloud Live</span>
+          <div className="flex items-center gap-2">
+            <Link href="/erp">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 bg-amber-500/15 px-2.5 py-1 rounded-full border border-amber-500/30 cursor-pointer">
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span>School ERP</span>
+              </span>
+            </Link>
+            <div className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-950/30 px-2 py-1 rounded-full border border-emerald-900/30">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span>Cloud Live</span>
+            </div>
           </div>
         </header>
 
