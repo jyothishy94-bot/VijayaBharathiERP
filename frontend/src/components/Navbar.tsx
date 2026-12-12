@@ -19,7 +19,6 @@ export function Navbar() {
     { label: "Admissions", path: "/admissions" },
     { label: "Transport", path: "/transport" },
     { label: "Contact", path: "/contact" },
-    { label: "Student Portal", path: "/student-portal" },
   ];
 
   return (
@@ -43,12 +42,12 @@ export function Navbar() {
             </div>
           </Link>
 
-          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1.5">
+          <nav className="hidden lg:flex items-center gap-1 xl:gap-2">
             {navLinks.map((link) => (
               <Link
                 key={link.path}
                 href={link.path}
-                className={`px-2 xl:px-2.5 py-2 rounded-md text-xs xl:text-sm font-medium whitespace-nowrap transition-colors hover:text-primary hover:bg-primary/5 ${
+                className={`px-3 py-2 rounded-md text-sm font-medium transition-colors hover:text-primary hover:bg-primary/5 ${
                   location === link.path
                     ? "text-primary bg-primary/5 font-semibold"
                     : "text-gray-600"

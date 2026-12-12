@@ -34,9 +34,7 @@ const SECTIONS = ["A", "B", "C", "D"] as const;
 
 const SAMPLE_CSV = [
   "studentName,birthDate,grade,section,stream,guardianName,phone,gender,rollNo",
-  "Aarav Sharma,2013-04-12,Class 9,D,IIT_FOUNDATION,Rajesh Sharma,9848011901,Male,05",
-  "Keerthi Reddy,2013-07-19,Class 9,D,General,Suresh Reddy,9848011902,Female,06",
-  "Pranitha Devi,2015-02-08,Class 6,A,General,Venkatesh,9848011903,Female,01",
+  "Student Full Name,2014-05-14,Class 9,A,General,Guardian Name,9876543210,Male,01",
 ].join("\n");
 
 function splitCsvRow(line: string): string[] {
@@ -134,7 +132,6 @@ export default function ErpStudents() {
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Filters
   const isTeacher = user?.role === "teacher" && Boolean(user.assignedGrade);
   const [myClassOnly, setMyClassOnly] = useState<boolean>(isTeacher);
   const [searchQ, setSearchQ] = useState("");
@@ -153,10 +150,7 @@ export default function ErpStudents() {
   const [modalError, setModalError] = useState("");
 
   // CSV Import modal state
-  const [showCsvModal, setShowCsvModal] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return new URLSearchParams(window.location.search).get("import") === "1";
-  });
+  const [showCsvModal, setShowCsvModal] = useState<boolean>(false);
   const [csvRows, setCsvRows] = useState<Array<Record<string, string>>>([]);
   const [csvFileName, setCsvFileName] = useState("");
   const [importingCsv, setImportingCsv] = useState(false);
@@ -165,11 +159,11 @@ export default function ErpStudents() {
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
-      setLocation("/erp/login");
+      setLocation("/");
       return;
     }
     if (user.role === "parent") {
-      setLocation("/erp");
+      setLocation("/home");
     }
   }, [user, setLocation]);
 
@@ -271,7 +265,7 @@ export default function ErpStudents() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "vijayabharathi_erp_sample_students.csv";
+    a.download = "vijayabharathi_erp_students_template.csv";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -287,7 +281,7 @@ export default function ErpStudents() {
     const text = await file.text();
     const parsed = parseCsvStudents(text);
     if (parsed.length === 0) {
-      setCsvError("No data rows found in CSV. Check that headers match the sample template.");
+      setCsvError("No data rows found in CSV. Check headers against the sample template.");
       setCsvRows([]);
       return;
     }
@@ -310,21 +304,20 @@ export default function ErpStudents() {
   };
 
   return (
-    <ErpLayout user={user}>
-      <div className="flex flex-col gap-5">
-        {/* Header & Primary Actions */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <ErpLayout user={user} title="Student Directory" showBack>
+      <div className="flex flex-col gap-4">
+        {/* Actions Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div>
-            <h2 className="font-serif text-2xl font-bold text-slate-900">Student Directory</h2>
-            <p className="text-sm text-slate-600 mt-0.5">
-              Class &amp; section student roster. Edits sync directly to Parent/Student dashboards.
-            </p>
+            <h2 className="font-serif text-lg font-bold text-slate-900">Class &amp; Section Roster</h2>
+            <p className="text-xs text-slate-600">{students.length} student(s) shown</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="outline"
+              size="sm"
               onClick={() => {
                 setCsvRows([]);
                 setCsvFileName("");
@@ -332,37 +325,38 @@ export default function ErpStudents() {
                 setCsvError("");
                 setShowCsvModal(true);
               }}
-              className="border-slate-200 bg-white hover:bg-slate-100 text-slate-800 font-semibold rounded-xl"
+              className="border-slate-200 bg-white text-slate-800 font-semibold rounded-xl"
             >
-              <Upload className="w-4 h-4 mr-2 text-amber-600" />
-              Import CSV
+              <Upload className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
+              CSV Import
             </Button>
 
             <Button
               type="button"
+              size="sm"
               onClick={openAddModal}
-              className="bg-primary hover:bg-primary/90 text-white font-semibold rounded-xl shadow-sm"
+              className="bg-[#244B3C] hover:opacity-95 text-white font-semibold rounded-xl"
             >
-              <Plus className="w-4 h-4 mr-1.5" />
+              <Plus className="w-3.5 h-3.5 mr-1" />
               Add Student
             </Button>
           </div>
         </div>
 
-        {/* Filter Toolbar */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row gap-3 items-stretch lg:items-center">
-          <div className="relative flex-grow">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        {/* Filters */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex flex-col gap-2.5">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQ}
               onChange={(e) => setSearchQ(e.target.value)}
-              placeholder="Search Admission No., Student Name, Guardian, or Phone..."
-              className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-primary rounded-xl text-sm text-slate-900 outline-none"
+              placeholder="Search Admission No., Name, Guardian, Phone..."
+              className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-sm text-slate-900 outline-none"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {isTeacher && (
               <button
                 type="button"
@@ -377,15 +371,15 @@ export default function ErpStudents() {
                     setSectionFilter("All");
                   }
                 }}
-                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
                   myClassOnly
-                    ? "bg-primary text-white border-primary"
-                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    ? "bg-[#244B3C] text-white border-[#244B3C]"
+                    : "bg-slate-50 text-slate-700 border-slate-200"
                 }`}
               >
                 {myClassOnly
                   ? `My Class (${user.assignedGrade}-${user.assignedSection})`
-                  : "Viewing All Classes"}
+                  : "All Classes"}
               </button>
             )}
 
@@ -393,7 +387,7 @@ export default function ErpStudents() {
               value={gradeFilter}
               disabled={myClassOnly}
               onChange={(e) => setGradeFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none disabled:opacity-60"
+              className="flex-1 min-w-[120px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 outline-none disabled:opacity-60"
             >
               <option value="All">All Classes</option>
               {VALID_CLASSES.map((g) => (
@@ -407,7 +401,7 @@ export default function ErpStudents() {
               value={sectionFilter}
               disabled={myClassOnly}
               onChange={(e) => setSectionFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none disabled:opacity-60"
+              className="flex-1 min-w-[110px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 outline-none disabled:opacity-60"
             >
               <option value="All">All Sections</option>
               {SECTIONS.map((s) => (
@@ -420,215 +414,140 @@ export default function ErpStudents() {
         </div>
 
         {errorMsg && (
-          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
             {errorMsg}
           </div>
         )}
 
-        {/* Roster List */}
+        {/* Student List */}
         {isLoading ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-12 flex items-center justify-center gap-2.5 text-slate-600">
-            <Loader2 className="w-5 h-5 animate-spin text-primary" />
-            <span className="text-sm font-medium">Loading student records...</span>
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
+            <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
+            <span className="text-xs font-medium">Loading student records...</span>
           </div>
         ) : students.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-12 flex flex-col items-center justify-center text-slate-500">
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 flex flex-col items-center justify-center text-center text-slate-500">
             <Users className="w-10 h-10 mb-2 text-slate-300" />
-            <p className="text-sm font-medium">No students match the selected filters.</p>
+            <p className="text-sm font-semibold text-slate-700">No Students Enrolled Yet</p>
+            <p className="text-xs text-slate-500 mt-1 max-w-xs">
+              Tap &quot;+ Add Student&quot; or &quot;CSV Import&quot; to add real student records.
+            </p>
           </div>
         ) : (
-          <>
-            {/* Desktop Table */}
-            <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-sm overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <th className="py-3.5 px-4">Admission No.</th>
-                    <th className="py-3.5 px-4">Student &amp; DOB</th>
-                    <th className="py-3.5 px-4">Class / Sec</th>
-                    <th className="py-3.5 px-4">Roll</th>
-                    <th className="py-3.5 px-4">Stream</th>
-                    <th className="py-3.5 px-4">Guardian &amp; Phone</th>
-                    <th className="py-3.5 px-4">Status</th>
-                    <th className="py-3.5 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 text-sm">
-                  {students.map((stu) => (
-                    <tr key={stu.admissionNo} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-mono font-semibold text-primary">
-                        {stu.admissionNo}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <p className="font-semibold text-slate-900">{stu.studentName}</p>
-                        <p className="text-xs text-slate-500">DOB: {stu.birthDate}</p>
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-800 font-medium">
-                        {stu.grade} – {stu.section}
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-700">{stu.rollNo || "—"}</td>
-                      <td className="py-3.5 px-4">
-                        {stu.stream === "IIT_FOUNDATION" ? (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                            IIT Foundation
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700">
-                            General
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <p className="text-slate-900">{stu.guardianName || "—"}</p>
-                        <p className="text-xs text-slate-500">{stu.phone || "—"}</p>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                            stu.status === "Active"
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-slate-100 text-slate-600 border border-slate-200"
-                          }`}
-                        >
-                          {stu.status}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(stu)}
-                            className="p-1.5 rounded-lg text-slate-600 hover:text-primary hover:bg-primary/10 transition-colors"
-                            title="Edit Student"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          {user.role === "principal" && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleStatus(stu)}
-                                className="p-1.5 rounded-lg text-slate-600 hover:text-amber-700 hover:bg-amber-50 transition-colors"
-                                title={stu.status === "Active" ? "Deactivate" : "Activate"}
-                              >
-                                <Power className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleHardDelete(stu)}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                                title="Remove Permanently"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Stacked Cards */}
-            <div className="md:hidden flex flex-col gap-3">
-              {students.map((stu) => (
-                <div
-                  key={stu.admissionNo}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col gap-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-mono text-xs font-bold text-primary">
+          <div className="flex flex-col gap-3">
+            {students.map((stu) => (
+              <div
+                key={stu.admissionNo}
+                className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col gap-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-[#1d4ed8]">
                         {stu.admissionNo}
                       </span>
-                      <h4 className="font-semibold text-slate-900 text-base">
-                        {stu.studentName}
-                      </h4>
-                      <p className="text-xs text-slate-600">
-                        {stu.grade} – Section {stu.section} • Roll #{stu.rollNo || "—"}
-                      </p>
+                      {stu.stream === "IIT_FOUNDATION" && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          IIT
+                        </span>
+                      )}
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        stu.status === "Active"
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          : "bg-slate-100 text-slate-600 border border-slate-200"
-                      }`}
-                    >
-                      {stu.status}
+                    <h4 className="font-bold text-slate-900 text-sm sm:text-base mt-0.5">
+                      {stu.studentName}
+                    </h4>
+                    <p className="text-xs text-slate-600">
+                      {stu.grade} – Sec {stu.section} • Roll #{stu.rollNo || "—"}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      stu.status === "Active"
+                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        : "bg-slate-100 text-slate-600 border border-slate-200"
+                    }`}
+                  >
+                    {stu.status}
+                  </span>
+                </div>
+
+                <div className="text-xs text-slate-600 grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                  <div>
+                    <span className="text-slate-400 block">DOB</span>
+                    <span className="font-medium text-slate-800">{stu.birthDate}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Guardian</span>
+                    <span className="font-medium text-slate-800">
+                      {stu.guardianName || "—"} {stu.phone ? `(${stu.phone})` : ""}
                     </span>
                   </div>
+                </div>
 
-                  <div className="text-xs text-slate-600 grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
-                    <div>
-                      <span className="text-slate-400 block">DOB</span>
-                      <span className="font-medium text-slate-800">{stu.birthDate}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block">Guardian</span>
-                      <span className="font-medium text-slate-800">
-                        {stu.guardianName} ({stu.phone})
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => openEditModal(stu)}
-                      className="text-xs rounded-lg border-slate-200"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 mr-1" /> Edit
-                    </Button>
-                    {user.role === "principal" && (
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openEditModal(stu)}
+                    className="text-xs rounded-lg border-slate-200 h-8"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 mr-1" /> Edit
+                  </Button>
+                  {user.role === "principal" && (
+                    <>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         onClick={() => handleToggleStatus(stu)}
-                        className="text-xs rounded-lg border-slate-200 text-amber-700"
+                        className="text-xs rounded-lg border-slate-200 text-amber-700 h-8"
                       >
                         <Power className="w-3.5 h-3.5 mr-1" />
-                        {stu.status === "Active" ? "Deactivate" : "Activate"}
+                        {stu.status === "Active" ? "Inactive" : "Active"}
                       </Button>
-                    )}
-                  </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleHardDelete(stu)}
+                        className="text-xs rounded-lg border-rose-200 text-rose-600 h-8"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </>
+                  )}
                 </div>
-              ))}
-            </div>
-          </>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
-      {/* Add / Edit Student Modal (Light Theme) */}
+      {/* Add / Edit Student Modal */}
       {showStudentModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
-              <h3 className="font-serif text-lg font-bold text-slate-900">
-                {editingAdmNo ? `Edit Student (${editingAdmNo})` : "Add New Student"}
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+              <h3 className="font-serif text-base font-bold text-slate-900">
+                {editingAdmNo ? `Edit Student (${editingAdmNo})` : "Add Student"}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowStudentModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveStudent} className="overflow-y-auto p-6 space-y-4">
+            <form onSubmit={handleSaveStudent} className="overflow-y-auto p-5 space-y-3.5">
               {modalError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
                   {modalError}
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
                     Student Name *
@@ -638,20 +557,20 @@ export default function ErpStudents() {
                     required
                     value={formData.studentName || ""}
                     onChange={(e) => setFormData({ ...formData, studentName: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   />
                 </div>
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Date of Birth * (used for Parent Login)
+                    Date of Birth * (for Student Login)
                   </label>
                   <input
                     type="date"
                     required
                     value={formData.birthDate || ""}
                     onChange={(e) => setFormData({ ...formData, birthDate: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   />
                 </div>
 
@@ -664,7 +583,7 @@ export default function ErpStudents() {
                     disabled={Boolean(editingAdmNo)}
                     value={formData.admissionNo || ""}
                     onChange={(e) => setFormData({ ...formData, admissionNo: e.target.value })}
-                    placeholder="Auto-generated e.g. VBHS-2617"
+                    placeholder="Auto-generated if blank"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 uppercase outline-none disabled:opacity-60"
                   />
                 </div>
@@ -677,8 +596,7 @@ export default function ErpStudents() {
                     type="text"
                     value={formData.rollNo || ""}
                     onChange={(e) => setFormData({ ...formData, rollNo: e.target.value })}
-                    placeholder="e.g. 05"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   />
                 </div>
 
@@ -687,7 +605,7 @@ export default function ErpStudents() {
                   <select
                     value={formData.grade || "Class 9"}
                     onChange={(e) => setFormData({ ...formData, grade: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   >
                     {VALID_CLASSES.map((g) => (
                       <option key={g} value={g}>
@@ -702,7 +620,7 @@ export default function ErpStudents() {
                   <select
                     value={formData.section || "A"}
                     onChange={(e) => setFormData({ ...formData, section: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   >
                     {SECTIONS.map((s) => (
                       <option key={s} value={s}>
@@ -717,7 +635,7 @@ export default function ErpStudents() {
                   <select
                     value={formData.stream || "General"}
                     onChange={(e) => setFormData({ ...formData, stream: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   >
                     <option value="General">General</option>
                     <option value="IIT_FOUNDATION">IIT Foundation</option>
@@ -729,7 +647,7 @@ export default function ErpStudents() {
                   <select
                     value={formData.gender || "Male"}
                     onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   >
                     <option value="Male">Male</option>
                     <option value="Female">Female</option>
@@ -744,7 +662,7 @@ export default function ErpStudents() {
                     type="text"
                     value={formData.guardianName || ""}
                     onChange={(e) => setFormData({ ...formData, guardianName: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   />
                 </div>
 
@@ -754,30 +672,8 @@ export default function ErpStudents() {
                     type="tel"
                     value={formData.phone || ""}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">Email</label>
-                  <input
-                    type="email"
-                    value={formData.email || ""}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">Status</label>
-                  <select
-                    value={formData.status || "Active"}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
                 </div>
 
                 <div className="sm:col-span-2">
@@ -786,12 +682,12 @@ export default function ErpStudents() {
                     type="text"
                     value={formData.address || ""}
                     onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-primary"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
                   />
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-200">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
                 <Button
                   type="button"
                   variant="outline"
@@ -803,7 +699,7 @@ export default function ErpStudents() {
                 <Button
                   type="submit"
                   disabled={savingStudent}
-                  className="bg-primary hover:bg-primary/90 text-white rounded-xl font-semibold"
+                  className="bg-[#244B3C] text-white rounded-xl font-semibold"
                 >
                   {savingStudent ? "Saving..." : editingAdmNo ? "Save Changes" : "Create Student"}
                 </Button>
@@ -813,82 +709,64 @@ export default function ErpStudents() {
         </div>
       )}
 
-      {/* CSV Import Modal (Light Theme) */}
+      {/* CSV Import Modal */}
       {showCsvModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
-              <div>
-                <h3 className="font-serif text-lg font-bold text-slate-900">
-                  Bulk CSV Student Import
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Columns: studentName, birthDate, grade, section, stream, guardianName, phone, gender, rollNo
-                </p>
-              </div>
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+              <h3 className="font-serif text-base font-bold text-slate-900">Bulk CSV Import</h3>
               <button
                 type="button"
                 onClick={() => setShowCsvModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="overflow-y-auto p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
-                <div>
-                  <p className="text-xs font-semibold text-slate-800">Need the CSV template?</p>
-                  <p className="text-[11px] text-slate-500">
-                    Includes all required headers and 3 sample rows.
-                  </p>
-                </div>
+            <div className="overflow-y-auto p-5 space-y-3.5">
+              <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <span className="text-xs font-medium text-slate-700">Download CSV Template</span>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={handleDownloadSampleCsv}
-                  className="border-slate-200 bg-white text-primary font-semibold rounded-lg"
+                  className="border-slate-200 bg-white text-[#244B3C] font-semibold rounded-lg"
                 >
-                  <Download className="w-3.5 h-3.5 mr-1.5" />
-                  Download Sample CSV
+                  <Download className="w-3.5 h-3.5 mr-1" /> Sample CSV
                 </Button>
               </div>
 
-              <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center bg-slate-50/50">
+              <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 text-center bg-slate-50/50">
                 <input
-                  id="csvUploadInput"
+                  id="erpCsvInput"
                   type="file"
                   accept=".csv,text/csv"
                   onChange={handleCsvFileChange}
                   className="hidden"
                 />
-                <label
-                  htmlFor="csvUploadInput"
-                  className="cursor-pointer inline-flex flex-col items-center gap-2"
-                >
-                  <Upload className="w-7 h-7 text-primary" />
-                  <span className="text-sm font-semibold text-slate-800">
-                    {csvFileName || "Click to choose a .csv file"}
+                <label htmlFor="erpCsvInput" className="cursor-pointer flex flex-col items-center gap-1.5">
+                  <Upload className="w-6 h-6 text-[#244B3C]" />
+                  <span className="text-xs font-semibold text-slate-800">
+                    {csvFileName || "Tap to select a .csv file"}
                   </span>
-                  <span className="text-xs text-slate-500">
-                    {csvRows.length > 0
-                      ? `${csvRows.length} rows parsed and ready to import`
-                      : "UTF-8 comma-separated CSV"}
+                  <span className="text-[11px] text-slate-500">
+                    {csvRows.length > 0 ? `${csvRows.length} rows ready` : "UTF-8 CSV"}
                   </span>
                 </label>
               </div>
 
               {csvError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{csvError}</span>
                 </div>
               )}
 
               {csvResult && (
-                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1.5">
-                  <div className="flex items-center gap-2 font-bold text-sm">
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                     <span>Import Complete</span>
                   </div>
@@ -897,46 +775,30 @@ export default function ErpStudents() {
                     <strong>{csvResult.updated}</strong> • Skipped:{" "}
                     <strong>{csvResult.skipped}</strong>
                   </p>
-                  {csvResult.errors.length > 0 && (
-                    <ul className="list-disc pl-5 text-rose-700 pt-1">
-                      {csvResult.errors.slice(0, 5).map((e, i) => (
-                        <li key={i}>
-                          Row {e.row}: {e.error}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </div>
               )}
 
-              {/* Live 5-Row Preview Table */}
               {csvRows.length > 0 && (
                 <div className="border border-slate-200 rounded-xl overflow-x-auto">
-                  <div className="bg-slate-50 px-3.5 py-2 border-b border-slate-200 text-xs font-bold text-slate-600">
-                    Preview (first {Math.min(5, csvRows.length)} of {csvRows.length} rows)
+                  <div className="bg-slate-50 px-3 py-1.5 border-b border-slate-200 text-[11px] font-bold text-slate-600">
+                    Preview ({Math.min(5, csvRows.length)} of {csvRows.length} rows)
                   </div>
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 bg-white text-slate-500">
-                        <th className="py-2 px-3">Student</th>
-                        <th className="py-2 px-3">DOB</th>
-                        <th className="py-2 px-3">Grade</th>
-                        <th className="py-2 px-3">Sec</th>
-                        <th className="py-2 px-3">Stream</th>
-                        <th className="py-2 px-3">Guardian</th>
-                        <th className="py-2 px-3">Phone</th>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-1.5 px-2.5">Name</th>
+                        <th className="py-1.5 px-2.5">DOB</th>
+                        <th className="py-1.5 px-2.5">Grade</th>
+                        <th className="py-1.5 px-2.5">Sec</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {csvRows.slice(0, 5).map((r, idx) => (
                         <tr key={idx}>
-                          <td className="py-2 px-3 font-medium text-slate-900">{r.studentName}</td>
-                          <td className="py-2 px-3 text-slate-600">{r.birthDate || "2013-01-01"}</td>
-                          <td className="py-2 px-3 text-slate-600">{r.grade}</td>
-                          <td className="py-2 px-3 text-slate-600">{r.section || "A"}</td>
-                          <td className="py-2 px-3 text-slate-600">{r.stream || "General"}</td>
-                          <td className="py-2 px-3 text-slate-600">{r.guardianName}</td>
-                          <td className="py-2 px-3 text-slate-600">{r.phone}</td>
+                          <td className="py-1.5 px-2.5 font-medium">{r.studentName}</td>
+                          <td className="py-1.5 px-2.5 text-slate-600">{r.birthDate || "2013-01-01"}</td>
+                          <td className="py-1.5 px-2.5 text-slate-600">{r.grade}</td>
+                          <td className="py-1.5 px-2.5 text-slate-600">{r.section || "A"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -945,7 +807,7 @@ export default function ErpStudents() {
               )}
             </div>
 
-            <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-2.5 bg-slate-50">
+            <div className="px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2 bg-slate-50">
               <Button
                 type="button"
                 variant="outline"
@@ -958,9 +820,9 @@ export default function ErpStudents() {
                 type="button"
                 disabled={csvRows.length === 0 || importingCsv}
                 onClick={handleCommitCsv}
-                className="bg-primary hover:bg-primary/90 text-white rounded-xl font-semibold"
+                className="bg-[#244B3C] text-white rounded-xl font-semibold"
               >
-                {importingCsv ? "Importing..." : `Upload ${csvRows.length} Student(s)`}
+                {importingCsv ? "Importing..." : `Upload ${csvRows.length}`}
               </Button>
             </div>
           </div>

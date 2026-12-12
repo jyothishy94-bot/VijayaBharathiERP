@@ -1993,114 +1993,75 @@ def _batch_save_erp_docs(collection_name, tmp_filepath, records_by_id):
         _write_erp_tmp_json(tmp_filepath, list(merged.values()))
 
 
-def _build_seed_erp_users():
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-    return [
-        {
+_erp_seeded_done = False
+_DUMMY_ERP_STUDENT_IDS = {f"VBHS-26{i:02d}" for i in range(1, 17)}
+_DUMMY_ERP_USERNAMES = {"teacher9d", "teacher10a", "parent_demo"}
+
+
+def _ensure_erp_seeded():
+    global _erp_seeded_done
+    if _erp_seeded_done:
+        return
+    with file_lock:
+        if _erp_seeded_done:
+            return
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        server_admin_pw = ADMIN_PASSWORD or os.environ.get("ADMIN_PASSWORD", "").strip()
+        principal_pw = server_admin_pw or "vbhs2026"
+        principal_doc = {
             "id": "principal",
             "username": "principal",
-            "passwordHash": _hash_erp_password("vbhs2026", salt="vbhsprin2026"),
+            "passwordHash": _hash_erp_password(principal_pw, salt="vbhsprin2026"),
             "role": "principal",
             "name": "Principal Office",
             "title": "Principal / Admin",
             "assignedGrade": "",
             "assignedSection": "",
             "createdAt": now_iso,
-        },
-        {
-            "id": "teacher9d",
-            "username": "teacher9d",
-            "passwordHash": _hash_erp_password("teach2026", salt="vbhstch9d2026"),
-            "role": "teacher",
-            "name": "S. Lakshmi Devi",
-            "title": "Class Teacher",
-            "assignedGrade": "Class 9",
-            "assignedSection": "D",
-            "createdAt": now_iso,
-        },
-        {
-            "id": "teacher10a",
-            "username": "teacher10a",
-            "passwordHash": _hash_erp_password("teach2026", salt="vbhstch10a2026"),
-            "role": "teacher",
-            "name": "K. Venkata Ramana",
-            "title": "Class Teacher",
-            "assignedGrade": "Class 10",
-            "assignedSection": "A",
-            "createdAt": now_iso,
-        },
-    ]
+        }
 
-
-def _build_seed_erp_students():
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-    raw_seed = [
-        ("VBHS-2601", "01", "Sai Charan Reddy", "Class 9", "D", "IIT_FOUNDATION", "Male", "Venkateswara Reddy", "9848011201", "charan.reddy@example.com", "2012-05-14", "Nehru Nagar, Madanapalle"),
-        ("VBHS-2602", "02", "Harika Chowdary", "Class 9", "D", "General", "Female", "Narasimha Rao", "9848011202", "harika.n@example.com", "2012-08-22", "Kadiri Road, Madanapalle"),
-        ("VBHS-2603", "03", "Karthikeya Naidu", "Class 9", "D", "IIT_FOUNDATION", "Male", "Srinivasulu Naidu", "9848011203", "karthik.naidu@example.com", "2012-11-03", "Patel Road, Madanapalle"),
-        ("VBHS-2604", "04", "Divya Sree", "Class 9", "D", "General", "Female", "Subramanyam", "9848011204", "divya.s@example.com", "2012-03-19", "Society Colony, Madanapalle"),
-        ("VBHS-2605", "01", "Rohan Krishna", "Class 9", "A", "IIT_FOUNDATION", "Male", "Murali Krishna", "9848011205", "rohan.k@example.com", "2012-06-10", "Gandhi Puram, Madanapalle"),
-        ("VBHS-2606", "01", "Sahasra Verma", "Class 9", "B", "General", "Female", "Ramesh Verma", "9848011206", "sahasra.v@example.com", "2012-09-14", "Punganur Road, Madanapalle"),
-        ("VBHS-2607", "01", "Pranav Teja", "Class 9", "C", "General", "Male", "Suresh Babu", "9848011207", "pranav.t@example.com", "2012-12-01", "RTC Colony, Madanapalle"),
-        ("VBHS-2608", "01", "Ananya Reddy", "Class 10", "A", "IIT_FOUNDATION", "Female", "Prabhakar Reddy", "9848011208", "ananya.r@example.com", "2011-04-18", "CTM Road, Madanapalle"),
-        ("VBHS-2609", "02", "Varun Kumar", "Class 10", "A", "General", "Male", "Rajendra Prasad", "9848011209", "varun.k@example.com", "2011-07-25", "Bangarupalem Road, Madanapalle"),
-        ("VBHS-2610", "01", "Niharika Devi", "Class 10", "B", "IIT_FOUNDATION", "Female", "Madhusudhan", "9848011210", "niharika.d@example.com", "2011-10-08", "Chittoor Road, Madanapalle"),
-        ("VBHS-2611", "01", "Abhinav Sharma", "Class 8", "A", "IIT_FOUNDATION", "Male", "Mahesh Sharma", "9848011211", "abhinav.s@example.com", "2013-02-15", "Angallu, Madanapalle"),
-        ("VBHS-2612", "01", "Keerthana Sri", "Class 8", "B", "General", "Female", "Lakshminarayana", "9848011212", "keerthana@example.com", "2013-08-29", "Bandameeda Kammapalle, Madanapalle"),
-        ("VBHS-2613", "01", "Tejaswini Goud", "Class 5", "A", "General", "Female", "Bhaskar Goud", "9848011213", "tejaswini@example.com", "2016-05-11", "Basinikonda, Madanapalle"),
-        ("VBHS-2614", "01", "Mokshith Sai", "Class 1", "A", "General", "Male", "Kiran Kumar", "9848011214", "mokshith@example.com", "2020-04-06", "Santhi Nagar, Madanapalle"),
-        ("VBHS-2615", "01", "Aadhya Lakshmi", "UKG", "A", "General", "Female", "Gopalakrishna", "9848011215", "aadhya@example.com", "2021-07-19", "Ram Nagar, Madanapalle"),
-        ("VBHS-2616", "01", "Reyansh Yadav", "LKG", "A", "General", "Male", "Harish Yadav", "9848011216", "reyansh@example.com", "2022-03-22", "Prashanth Nagar, Madanapalle"),
-    ]
-    students = []
-    for adm, roll, name, grade, sec, stream, gender, guardian, phone, email, dob, addr in raw_seed:
-        students.append({
-            "id": adm,
-            "admissionNo": adm,
-            "rollNo": roll,
-            "studentName": name,
-            "grade": grade,
-            "section": sec,
-            "stream": stream,
-            "gender": gender,
-            "guardianName": guardian,
-            "phone": phone,
-            "email": email,
-            "birthDate": dob,
-            "address": addr,
-            "status": "Active",
-            "createdAt": now_iso,
-            "updatedAt": now_iso,
-        })
-    return students
-
-
-def _ensure_erp_seeded():
-    with file_lock:
         if firestore_db is not None:
             try:
-                existing_users = list(firestore_db.collection("erp_users").limit(1).stream())
-                if not existing_users:
-                    _batch_save_erp_docs(
-                        "erp_users",
-                        ERP_USERS_TMP_FILE,
-                        {u["username"]: u for u in _build_seed_erp_users()},
-                    )
-                existing_students = list(firestore_db.collection("erp_students").limit(1).stream())
-                if not existing_students:
-                    _batch_save_erp_docs(
-                        "erp_students",
-                        ERP_STUDENTS_TMP_FILE,
-                        {s["admissionNo"]: s for s in _build_seed_erp_students()},
-                    )
+                cleanup_ref = firestore_db.collection("school_config").document("erp_cleanup_v2")
+                cleanup_snap = cleanup_ref.get()
+                if not cleanup_snap.exists:
+                    for dummy_id in _DUMMY_ERP_STUDENT_IDS:
+                        doc_ref = firestore_db.collection("erp_students").document(dummy_id)
+                        if doc_ref.get().exists:
+                            doc_ref.delete()
+                    for dummy_user in _DUMMY_ERP_USERNAMES:
+                        user_ref = firestore_db.collection("erp_users").document(dummy_user)
+                        if user_ref.get().exists:
+                            user_ref.delete()
+                    cleanup_ref.set({"cleaned": True, "updatedAt": now_iso})
+
+                prin_ref = firestore_db.collection("erp_users").document("principal")
+                if not prin_ref.get().exists:
+                    prin_ref.set(principal_doc)
+                _erp_seeded_done = True
                 return
             except Exception as e:
                 print(f"Warning: Firestore _ensure_erp_seeded failed, checking /tmp fallback: {e}")
 
-        if not _read_erp_tmp_json(ERP_USERS_TMP_FILE, []):
-            _write_erp_tmp_json(ERP_USERS_TMP_FILE, _build_seed_erp_users())
-        if not _read_erp_tmp_json(ERP_STUDENTS_TMP_FILE, []):
-            _write_erp_tmp_json(ERP_STUDENTS_TMP_FILE, _build_seed_erp_students())
+        users = _read_erp_tmp_json(ERP_USERS_TMP_FILE, [])
+        cleaned_users = [
+            u for u in users
+            if str(u.get("username") or "").strip().lower() not in _DUMMY_ERP_USERNAMES
+        ]
+        if not any(str(u.get("username") or "").strip().lower() == "principal" for u in cleaned_users):
+            cleaned_users.insert(0, principal_doc)
+        if len(cleaned_users) != len(users) or not os.path.exists(ERP_USERS_TMP_FILE):
+            _write_erp_tmp_json(ERP_USERS_TMP_FILE, cleaned_users)
+
+        students = _read_erp_tmp_json(ERP_STUDENTS_TMP_FILE, [])
+        if students:
+            cleaned_students = [
+                s for s in students
+                if str(s.get("admissionNo") or "").strip().upper() not in _DUMMY_ERP_STUDENT_IDS
+            ]
+            if len(cleaned_students) != len(students):
+                _write_erp_tmp_json(ERP_STUDENTS_TMP_FILE, cleaned_students)
+        _erp_seeded_done = True
 
 
 def _sort_erp_students(students):
@@ -2245,6 +2206,7 @@ def erp_login():
     if login_type == "staff":
         username = str(data.get("username") or "").strip().lower()
         password = str(data.get("password") or "").strip()
+
         if not username or not password:
             return jsonify({"error": "Staff ID and password are required."}), 401
 
@@ -2253,18 +2215,29 @@ def erp_login():
             (u for u in users if str(u.get("username") or "").strip().lower() == username),
             None,
         )
-        if not staff_user:
-            return jsonify({"error": "Invalid Staff ID or password."}), 401
 
-        valid = _verify_erp_password(password, staff_user.get("passwordHash", ""))
-        if not valid and username == "principal":
+        if username == "principal":
             server_admin_pw = ADMIN_PASSWORD or os.environ.get("ADMIN_PASSWORD", "").strip()
-            if (server_admin_pw and hmac.compare_digest(password, server_admin_pw)) or hmac.compare_digest(
-                password, "vbhs2026"
-            ):
-                valid = True
+            expected_fallback = server_admin_pw if server_admin_pw else "vbhs2026"
+            valid_principal = hmac.compare_digest(password, expected_fallback)
+            if not valid_principal and staff_user:
+                valid_principal = _verify_erp_password(password, staff_user.get("passwordHash", ""))
+            if not valid_principal:
+                return jsonify({"error": "Invalid Staff ID or password."}), 401
 
-        if not valid:
+            user_payload = {
+                "username": "principal",
+                "role": "principal",
+                "name": (staff_user or {}).get("name", "Principal Office"),
+                "title": (staff_user or {}).get("title", "Principal / Admin"),
+                "assignedGrade": "",
+                "assignedSection": "",
+                "admissionNo": "",
+            }
+            token = _sign_erp_token(user_payload)
+            return _no_store_json({"success": True, "token": token, "user": user_payload})
+
+        if not staff_user or not _verify_erp_password(password, staff_user.get("passwordHash", "")):
             return jsonify({"error": "Invalid Staff ID or password."}), 401
 
         user_payload = {
@@ -2374,6 +2347,7 @@ def erp_students_route():
     if role not in ("principal", "teacher"):
         return jsonify({"error": "Forbidden"}), 403
 
+    _ensure_erp_seeded()
     data = request.get_json(silent=True) or {}
     student_name = str(data.get("studentName") or "").strip()
     grade = _normalize_erp_grade(data.get("grade"))
@@ -2620,6 +2594,163 @@ def erp_students_bulk():
         "updated": updated_count,
         "skipped": skipped,
         "errors": errors,
+    })
+
+
+@app.route("/api/erp/students/sync-admissions", methods=["POST"])
+def erp_sync_approved_admissions():
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if user.get("role") not in ("principal", "teacher"):
+        return jsonify({"error": "Forbidden"}), 403
+
+    admissions = load_admissions()
+    existing_list = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    existing_adms = {str(s.get("admissionNo") or "").strip().upper() for s in existing_list}
+
+    synced = 0
+    skipped = 0
+    to_persist = {}
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+    for adm in admissions:
+        if adm.get("status") != "Approved":
+            continue
+        adm_no = str(adm.get("referenceCode") or adm.get("id") or "").strip().upper()
+        grade = _normalize_erp_grade(adm.get("grade"))
+        birth_date = _normalize_dob(adm.get("birthDate"))
+        if not adm_no or adm_no in existing_adms or not grade or not birth_date:
+            skipped += 1
+            continue
+        section = _normalize_erp_section(adm.get("section") or "A")
+        record = {
+            "id": adm_no,
+            "admissionNo": adm_no,
+            "rollNo": _next_roll_no(existing_list, grade, section),
+            "studentName": str(adm.get("studentName") or "").strip(),
+            "grade": grade,
+            "section": section,
+            "stream": "IIT_FOUNDATION" if adm.get("stream") == "IIT_FOUNDATION" else "General",
+            "gender": "Female" if str(adm.get("gender") or "").lower() == "female" else "Male",
+            "guardianName": str(adm.get("guardianName") or "").strip(),
+            "phone": str(adm.get("phone") or "").strip(),
+            "email": str(adm.get("email") or "").strip(),
+            "birthDate": birth_date,
+            "address": str(adm.get("address") or "").strip(),
+            "status": "Active",
+            "createdAt": now_iso,
+            "updatedAt": now_iso,
+        }
+        existing_list.append(record)
+        existing_adms.add(adm_no)
+        to_persist[adm_no] = record
+        synced += 1
+
+    if to_persist:
+        _batch_save_erp_docs("erp_students", ERP_STUDENTS_TMP_FILE, to_persist)
+
+    return _no_store_json({"success": True, "synced": synced, "skipped": skipped})
+
+
+@app.route("/api/erp/staff", methods=["GET", "POST"])
+def erp_staff_collection_route():
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if user.get("role") != "principal":
+        return jsonify({"error": "Only Principal / Admin can manage staff accounts."}), 403
+
+    _ensure_erp_seeded()
+    users = _load_erp_collection("erp_users", ERP_USERS_TMP_FILE)
+    if request.method == "GET":
+        safe_staff = [
+            {k: v for k, v in u.items() if k != "passwordHash"}
+            for u in users
+        ]
+        safe_staff.sort(key=lambda u: (0 if u.get("username") == "principal" else 1, str(u.get("name") or "").lower()))
+        return _no_store_json({"staff": safe_staff})
+
+    data = request.get_json(silent=True) or {}
+    username = re.sub(r"[^a-z0-9_.-]", "", str(data.get("username") or "").strip().lower())
+    password = str(data.get("password") or "").strip()
+    name = str(data.get("name") or "").strip()
+    role = "principal" if str(data.get("role") or "teacher").strip().lower() == "principal" else "teacher"
+    title = str(data.get("title") or ("Principal / Admin" if role == "principal" else "Class Teacher")).strip()
+    assigned_grade = _normalize_erp_grade(data.get("assignedGrade")) if data.get("assignedGrade") else ""
+    assigned_section = _normalize_erp_section(data.get("assignedSection")) if data.get("assignedSection") else ""
+
+    if not username or not password or not name:
+        return jsonify({"error": "username, password, and name are required."}), 400
+
+    if any(str(u.get("username") or "").strip().lower() == username for u in users):
+        return jsonify({"error": f"Staff ID '{username}' already exists."}), 409
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    staff_doc = {
+        "id": username,
+        "username": username,
+        "passwordHash": _hash_erp_password(password),
+        "role": role,
+        "name": name,
+        "title": title,
+        "assignedGrade": assigned_grade,
+        "assignedSection": assigned_section,
+        "createdAt": now_iso,
+        "updatedAt": now_iso,
+    }
+    _save_erp_doc("erp_users", ERP_USERS_TMP_FILE, username, staff_doc)
+    return _no_store_json({
+        "success": True,
+        "staff": {k: v for k, v in staff_doc.items() if k != "passwordHash"},
+    }, status=201)
+
+
+@app.route("/api/erp/staff/<string:username>", methods=["PUT", "DELETE"])
+def erp_staff_item_route(username):
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if user.get("role") != "principal":
+        return jsonify({"error": "Only Principal / Admin can manage staff accounts."}), 403
+
+    _ensure_erp_seeded()
+    norm_user = str(username or "").strip().lower()
+    users = _load_erp_collection("erp_users", ERP_USERS_TMP_FILE)
+    existing = next(
+        (u for u in users if str(u.get("username") or "").strip().lower() == norm_user),
+        None,
+    )
+    if not existing:
+        return jsonify({"error": "Staff account not found"}), 404
+
+    if request.method == "DELETE":
+        if norm_user == "principal":
+            return jsonify({"error": "The primary Principal account cannot be deleted."}), 400
+        if _delete_erp_doc("erp_users", ERP_USERS_TMP_FILE, norm_user):
+            return _no_store_json({"success": True, "deleted": norm_user})
+        return jsonify({"error": "Staff account not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    updated = dict(existing)
+    if "name" in data and str(data.get("name") or "").strip():
+        updated["name"] = str(data["name"]).strip()
+    if "title" in data and str(data.get("title") or "").strip():
+        updated["title"] = str(data["title"]).strip()
+    if "role" in data and norm_user != "principal":
+        updated["role"] = "principal" if str(data.get("role") or "").strip().lower() == "principal" else "teacher"
+    if "assignedGrade" in data:
+        updated["assignedGrade"] = _normalize_erp_grade(data.get("assignedGrade")) if data.get("assignedGrade") else ""
+    if "assignedSection" in data:
+        updated["assignedSection"] = _normalize_erp_section(data.get("assignedSection")) if data.get("assignedSection") else ""
+    if "password" in data and str(data.get("password") or "").strip():
+        updated["passwordHash"] = _hash_erp_password(str(data["password"]).strip())
+    updated["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+    _save_erp_doc("erp_users", ERP_USERS_TMP_FILE, norm_user, updated)
+    return _no_store_json({
+        "success": True,
+        "staff": {k: v for k, v in updated.items() if k != "passwordHash"},
     })
 
 

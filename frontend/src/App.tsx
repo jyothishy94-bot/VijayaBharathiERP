@@ -1,9 +1,12 @@
+import { useCallback, useState } from "react";
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import { Capacitor } from "@capacitor/core";
+import { AppBootSplash } from "@/components/AppBootSplash";
+import { getStoredErpToken, getStoredErpUser } from "@/lib/erpApi";
 
 // Admin Imports
 import { AdminLayout } from "@/components/AdminLayout";
@@ -29,10 +32,23 @@ import Gallery from "@/pages/Gallery";
 import Admissions from "@/pages/Admissions";
 import Transport from "@/pages/Transport";
 import Contact from "@/pages/Contact";
-import StudentPortal from "@/pages/StudentPortal";
-import ErpLogin from "@/pages/erp/ErpLogin";
+
+// Native Android APK LEAP-style ERP Pages
+import ErpRoleSelect from "@/pages/erp/ErpRoleSelect";
+import ErpStudentLogin from "@/pages/erp/ErpStudentLogin";
+import ErpDepartmentLogin from "@/pages/erp/ErpDepartmentLogin";
 import ErpHome from "@/pages/erp/ErpHome";
 import ErpStudents from "@/pages/erp/ErpStudents";
+import ErpStaff from "@/pages/erp/ErpStaff";
+import {
+  ErpAttendanceModule,
+  ErpFeesModule,
+  ErpMarksModule,
+  ErpStudentAttendanceView,
+  ErpStudentMarksView,
+  ErpStudentNoticesFees,
+  ErpStudentProfilePage,
+} from "@/pages/erp/ErpModulePages";
 
 const queryClient = new QueryClient();
 const isNative = Capacitor.isNativePlatform();
@@ -49,40 +65,93 @@ function PublicLayout({ children }: { children: React.ReactNode }) {
   );
 }
 
+function NativeEntry() {
+  const isLoggedIn = Boolean(getStoredErpToken() && getStoredErpUser());
+  return isLoggedIn ? <ErpHome /> : <ErpRoleSelect />;
+}
+
 function AppRouter() {
+  const [bootDone, setBootDone] = useState(!isNative);
+  const handleBootComplete = useCallback(() => setBootDone(true), []);
+
   if (isNative) {
-    // Native APK Routing Scheme: Direct into Admin Portal alongside /erp routes
+    // Native Android APK Routing Scheme: BootSplash -> LEAP Role Select / Login / Dashboards + School Admin
     return (
-      <Switch>
-        <Route path="/erp/login" component={ErpLogin} />
-        <Route path="/erp/students" component={ErpStudents} />
-        <Route path="/erp" component={ErpHome} />
-        <Route path="/erp/:rest*">
-          <Redirect to="/erp" />
-        </Route>
-        <Route>
-          <AdminLayout>
-            <Switch>
-              <Route path="/" component={Dashboard} />
-              <Route path="/seats" component={SeatController} />
-              <Route path="/messages" component={WebsiteMessages} />
-              <Route path="/notices">
-                <WebsiteMessages initialTab="notices" />
-              </Route>
-              <Route path="/chat-settings" component={ChatSettings} />
-              <Route path="/settings" component={AppSettings} />
-              {/* Fallback to Dashboard for unknown routes on APK */}
-              <Route>
-                <Redirect to="/" />
-              </Route>
-            </Switch>
-          </AdminLayout>
-        </Route>
-      </Switch>
+      <>
+        {!bootDone && <AppBootSplash onComplete={handleBootComplete} />}
+        <Switch>
+          <Route path="/" component={NativeEntry} />
+          <Route path="/login/student" component={ErpStudentLogin} />
+          <Route path="/login/department" component={ErpDepartmentLogin} />
+          <Route path="/home" component={ErpHome} />
+          <Route path="/students" component={ErpStudents} />
+          <Route path="/staff" component={ErpStaff} />
+          <Route path="/attendance" component={ErpAttendanceModule} />
+          <Route path="/marks" component={ErpMarksModule} />
+          <Route path="/fees" component={ErpFeesModule} />
+          <Route path="/profile" component={ErpStudentProfilePage} />
+          <Route path="/attendance-view" component={ErpStudentAttendanceView} />
+          <Route path="/marks-view" component={ErpStudentMarksView} />
+          <Route path="/notices-fees" component={ErpStudentNoticesFees} />
+
+          {/* Existing School Admin APK Subroutes */}
+          <Route path="/admin">
+            <AdminLayout>
+              <Dashboard />
+            </AdminLayout>
+          </Route>
+          <Route path="/admin/seats">
+            <AdminLayout>
+              <SeatController />
+            </AdminLayout>
+          </Route>
+          <Route path="/admin/messages">
+            <AdminLayout>
+              <WebsiteMessages />
+            </AdminLayout>
+          </Route>
+          <Route path="/admin/notices">
+            <AdminLayout>
+              <WebsiteMessages initialTab="notices" />
+            </AdminLayout>
+          </Route>
+          <Route path="/admin/chat-settings">
+            <AdminLayout>
+              <ChatSettings />
+            </AdminLayout>
+          </Route>
+          <Route path="/admin/settings">
+            <AdminLayout>
+              <AppSettings />
+            </AdminLayout>
+          </Route>
+
+          {/* Compatibility Redirects */}
+          <Route path="/seats">
+            <Redirect to="/admin/seats" />
+          </Route>
+          <Route path="/messages">
+            <Redirect to="/admin/messages" />
+          </Route>
+          <Route path="/notices">
+            <Redirect to="/admin/notices" />
+          </Route>
+          <Route path="/chat-settings">
+            <Redirect to="/admin/chat-settings" />
+          </Route>
+          <Route path="/settings">
+            <Redirect to="/admin/settings" />
+          </Route>
+
+          <Route>
+            <Redirect to="/" />
+          </Route>
+        </Switch>
+      </>
     );
   }
 
-  // Web Browser Routing Scheme: Serves public pages + /erp + admin portals on '/admin' subroutes
+  // Web Browser Routing Scheme: Serves original 10 public pages + admin portals on '/admin' subroutes
   return (
     <Switch>
       {/* Public Pages */}
@@ -135,19 +204,6 @@ function AppRouter() {
         <PublicLayout>
           <Contact />
         </PublicLayout>
-      </Route>
-      <Route path="/student-portal">
-        <PublicLayout>
-          <StudentPortal />
-        </PublicLayout>
-      </Route>
-
-      {/* Scoped School ERP Routes */}
-      <Route path="/erp/login" component={ErpLogin} />
-      <Route path="/erp/students" component={ErpStudents} />
-      <Route path="/erp" component={ErpHome} />
-      <Route path="/erp/:rest*">
-        <Redirect to="/erp" />
       </Route>
 
       {/* Web Admin Portal Subroutes */}

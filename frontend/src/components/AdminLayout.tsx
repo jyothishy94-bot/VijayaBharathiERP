@@ -221,27 +221,27 @@ export function AdminLayout({ children }: AdminLayoutProps) {
   const navItems = [
     {
       label: "Admissions",
-      path: isNative ? "/" : "/admin",
+      path: "/admin",
       icon: Users,
     },
     {
       label: "Seats",
-      path: isNative ? "/seats" : "/admin/seats",
+      path: "/admin/seats",
       icon: Armchair,
     },
     {
       label: "Messages",
-      path: isNative ? "/messages" : "/admin/messages",
+      path: "/admin/messages",
       icon: Mail,
     },
     {
       label: "Chat Settings",
-      path: isNative ? "/chat-settings" : "/admin/chat-settings",
+      path: "/admin/chat-settings",
       icon: MessageSquare,
     },
     {
       label: "App Settings",
-      path: isNative ? "/settings" : "/admin/settings",
+      path: "/admin/settings",
       icon: Settings,
     },
   ];
@@ -286,12 +286,14 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             );
           })}
 
-          <Link href="/erp">
-            <div className="mt-2 flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer transition-all duration-200 text-amber-300 bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20">
-              <GraduationCap className="w-5 h-5 shrink-0" />
-              <span className="font-semibold">School ERP</span>
-            </div>
-          </Link>
+          {isNative && (
+            <Link href="/home">
+              <div className="mt-2 flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer transition-all duration-200 text-amber-300 bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20">
+                <GraduationCap className="w-5 h-5 shrink-0" />
+                <span className="font-semibold">School ERP</span>
+              </div>
+            </Link>
+          )}
         </nav>
 
         {/* Footer / System Status */}
@@ -322,12 +324,14 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             <span className="font-bold tracking-tight text-white">VBHS Admin</span>
           </div>
           <div className="flex items-center gap-2">
-            <Link href="/erp">
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 bg-amber-500/15 px-2.5 py-1 rounded-full border border-amber-500/30 cursor-pointer">
-                <GraduationCap className="w-3.5 h-3.5" />
-                <span>School ERP</span>
-              </span>
-            </Link>
+            {isNative && (
+              <Link href="/home">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 bg-amber-500/15 px-2.5 py-1 rounded-full border border-amber-500/30 cursor-pointer">
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  <span>School ERP</span>
+                </span>
+              </Link>
+            )}
             <div className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-950/30 px-2 py-1 rounded-full border border-emerald-900/30">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               <span>Cloud Live</span>

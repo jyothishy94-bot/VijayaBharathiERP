@@ -138,74 +138,118 @@ class TestBackend(unittest.TestCase):
         self.assertTrue(data["success"])
         self.assertEqual(data["seats"]["Class 8"], 25)
 
-    def test_erp_phase1_seeded_login_directory_and_bulk_csv(self):
-        # 1. Parent login with seeded VBHS-2601 & 14/05/2012
-        bad_parent = self.app.post(
-            "/api/erp/login",
-            data=json.dumps({
-                "loginType": "parent",
-                "admissionNo": "VBHS-2601",
-                "birthDate": "2012-01-01",
-            }),
-            content_type="application/json",
-        )
-        self.assertEqual(bad_parent.status_code, 401)
+    def test_erp_real_staff_directory_bulk_csv_and_parent_login(self):
+        import app as app_module
+        orig_pw = app_module.ADMIN_PASSWORD
+        orig_seeded = app_module._erp_seeded_done
+        app_module.ADMIN_PASSWORD = "Admin@VBHS2026"
+        app_module._erp_seeded_done = False
+        try:
+            # 1. Principal login via ADMIN_PASSWORD
+            staff_res = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "staff",
+                    "username": "principal",
+                    "password": "Admin@VBHS2026",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(staff_res.status_code, 200)
+            staff_token = json.loads(staff_res.data)["token"]
 
-        ok_parent = self.app.post(
-            "/api/erp/login",
-            data=json.dumps({
-                "loginType": "parent",
-                "admissionNo": "vbhs-2601",
-                "birthDate": "14/05/2012",
-            }),
-            content_type="application/json",
-        )
-        self.assertEqual(ok_parent.status_code, 200)
-        parent_data = json.loads(ok_parent.data)
-        self.assertEqual(parent_data["user"]["role"], "parent")
-        parent_token = parent_data["token"]
+            # 2. Directory starts empty (0 dummy students) & only principal in staff list
+            empty_res = self.app.get("/api/erp/students", headers={"X-ERP-Token": staff_token})
+            self.assertEqual(empty_res.status_code, 200)
+            self.assertEqual(len(json.loads(empty_res.data)["students"]), 0)
 
-        # Parent GET /api/erp/students returns strictly their own student
-        own_list = self.app.get("/api/erp/students", headers={"X-ERP-Token": parent_token})
-        self.assertEqual(own_list.status_code, 200)
-        own_students = json.loads(own_list.data)["students"]
-        self.assertEqual(len(own_students), 1)
-        self.assertEqual(own_students[0]["admissionNo"], "VBHS-2601")
+            list_staff = self.app.get("/api/erp/staff", headers={"X-ERP-Token": staff_token})
+            self.assertEqual(list_staff.status_code, 200)
+            staff_items = json.loads(list_staff.data)["staff"]
+            self.assertEqual(len(staff_items), 1)
+            self.assertEqual(staff_items[0]["username"], "principal")
 
-        # 2. Staff login (principal)
-        staff_res = self.app.post(
-            "/api/erp/login",
-            data=json.dumps({
-                "loginType": "staff",
-                "username": "principal",
-                "password": "vbhs2026",
-            }),
-            content_type="application/json",
-        )
-        self.assertEqual(staff_res.status_code, 200)
-        staff_token = json.loads(staff_res.data)["token"]
+            # 3. Principal creates, updates, authenticates, and deletes a real teacher account
+            create_t = self.app.post(
+                "/api/erp/staff",
+                data=json.dumps({
+                    "username": "lakshmi_9d",
+                    "password": "RealPass@9D",
+                    "name": "S. Lakshmi Devi",
+                    "role": "teacher",
+                    "assignedGrade": "Class 9",
+                    "assignedSection": "D",
+                }),
+                headers={"X-ERP-Token": staff_token},
+                content_type="application/json",
+            )
+            self.assertEqual(create_t.status_code, 201)
 
-        # 3. Bulk CSV import
-        bulk_res = self.app.post(
-            "/api/erp/students/bulk",
-            data=json.dumps({
-                "students": [
-                    {
-                        "studentName": "Aarav Sharma",
-                        "grade": "6",
-                        "section": "b",
-                        "stream": "IIT_FOUNDATION",
-                        "guardianName": "Rajesh Sharma",
-                        "phone": "9876543210",
-                    }
-                ]
-            }),
-            headers={"X-ERP-Token": staff_token},
-            content_type="application/json",
-        )
-        self.assertEqual(bulk_res.status_code, 200)
-        bulk_data = json.loads(bulk_res.data)
-        self.assertEqual(bulk_data["imported"], 1)
+            t_login = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "staff",
+                    "username": "lakshmi_9d",
+                    "password": "RealPass@9D",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(t_login.status_code, 200)
+            self.assertEqual(json.loads(t_login.data)["user"]["assignedSection"], "D")
+
+            del_prin = self.app.delete("/api/erp/staff/principal", headers={"X-ERP-Token": staff_token})
+            self.assertEqual(del_prin.status_code, 400)
+
+            # 4. Bulk CSV import creates real student
+            bulk_res = self.app.post(
+                "/api/erp/students/bulk",
+                data=json.dumps({
+                    "students": [
+                        {
+                            "admissionNo": "VBHS-9001",
+                            "studentName": "Aarav Sharma",
+                            "birthDate": "2014-06-15",
+                            "grade": "6",
+                            "section": "b",
+                            "stream": "IIT_FOUNDATION",
+                            "guardianName": "Rajesh Sharma",
+                            "phone": "9876543210",
+                        }
+                    ]
+                }),
+                headers={"X-ERP-Token": staff_token},
+                content_type="application/json",
+            )
+            self.assertEqual(bulk_res.status_code, 200)
+            self.assertEqual(json.loads(bulk_res.data)["imported"], 1)
+
+            # 5. Parent login rejects wrong DOB and succeeds with matching Admission No + DOB
+            bad_parent = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "parent",
+                    "admissionNo": "VBHS-9001",
+                    "birthDate": "2014-01-01",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(bad_parent.status_code, 401)
+
+            ok_parent = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "parent",
+                    "admissionNo": "vbhs-9001",
+                    "birthDate": "15/06/2014",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(ok_parent.status_code, 200)
+            parent_data = json.loads(ok_parent.data)
+            self.assertEqual(parent_data["user"]["role"], "parent")
+        finally:
+            app_module.ADMIN_PASSWORD = orig_pw
+            app_module._erp_seeded_done = orig_seeded
 
 if __name__ == "__main__":
     unittest.main()
