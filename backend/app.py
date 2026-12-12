@@ -35,7 +35,7 @@ app = Flask(__name__)
 
 # Configure CORS for live Vercel deployment, custom CORS_ORIGINS, and Capacitor Android WebView origins
 ALLOWED_CORS_ORIGINS = [
-    "https://vijayabharathischool-rkyr.vercel.app",
+    "https://vijayabharathierp.vercel.app",
     "https://localhost",
     "http://localhost",
     "capacitor://localhost",
@@ -1847,9 +1847,9 @@ def notice_item(notice_id):
 
 @app.route("/download-apk", methods=["GET"])
 def download_apk():
-    apk_path = os.path.join(os.path.dirname(BASE_DIR), "mobile_app", "Vijaya_Bharathi_Admin.apk")
+    apk_path = os.path.join(os.path.dirname(BASE_DIR), "apk", "VijayaBharathiERP.apk")
     if os.path.exists(apk_path):
-        return send_file(apk_path, as_attachment=True, download_name="Vijaya_Bharathi_Admin.apk")
+        return send_file(apk_path, as_attachment=True, download_name="VijayaBharathiERP.apk")
     return jsonify({"error": "APK file not found"}), 404
 
 
