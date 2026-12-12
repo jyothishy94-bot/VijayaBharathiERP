@@ -1,0 +1,8 @@
+{
+  "appId": "com.vijayabharathi.admin",
+  "appName": "Vijaya Bharathi Admin",
+  "webDir": "dist",
+  "android": {
+    "path": "../mobile_app"
+  }
+}

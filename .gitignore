@@ -1,0 +1,11 @@
+node-portable/
+node_modules/
+.env
+dist/
+build/
+__pycache__/
+*.pyc
+venv/
+.venv/
+.local/
+.pnpm-store/
