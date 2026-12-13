@@ -555,10 +555,95 @@ export async function fetchStudentFees(
 
 // --- Phase 3B: LEAP-Style Exam Marks & Student Progress Card ---
 
+export const BASE_EXAM_SUBJECTS = [
+  "Telugu",
+  "Hindi",
+  "English",
+  "Mathematics",
+  "Physics",
+  "Biology",
+  "Social Studies",
+  "Computer",
+] as const;
+
+export const IIT_ELIGIBLE_CLASSES = new Set([
+  "Class 6",
+  "Class 7",
+  "Class 8",
+  "Class 9",
+]);
+
+export interface ExamSubjectScheme {
+  examMax: number;
+  internalMax: number;
+  totalMax: number;
+  hasInternals: boolean;
+}
+
+export function isIitEligible(grade: string, section: string): boolean {
+  return (
+    IIT_ELIGIBLE_CLASSES.has(String(grade || "").trim()) &&
+    String(section || "").trim().toUpperCase() === "D"
+  );
+}
+
+export function getSubjectsForClassSection(
+  grade: string,
+  section: string
+): string[] {
+  return isIitEligible(grade, section)
+    ? [...BASE_EXAM_SUBJECTS, "IIT"]
+    : [...BASE_EXAM_SUBJECTS];
+}
+
+export function getSubjectMarksScheme(
+  examName: string,
+  subject: string
+): ExamSubjectScheme {
+  const isFa = String(examName || "").trim().toUpperCase().startsWith("FA");
+  const subj = String(subject || "").trim();
+
+  if (subj === "IIT") {
+    return {
+      examMax: 75,
+      internalMax: 0,
+      totalMax: 75,
+      hasInternals: false,
+    };
+  }
+
+  if (isFa) {
+    return {
+      examMax: 25,
+      internalMax: 0,
+      totalMax: 25,
+      hasInternals: false,
+    };
+  }
+
+  if (subj === "Physics" || subj === "Biology") {
+    return {
+      examMax: 40,
+      internalMax: 10,
+      totalMax: 50,
+      hasInternals: true,
+    };
+  }
+
+  return {
+    examMax: 80,
+    internalMax: 20,
+    totalMax: 100,
+    hasInternals: true,
+  };
+}
+
 export interface ErpSubjectMarkStudent {
   admissionNo: string;
   rollNo: string;
   studentName: string;
+  examScore: number | null;
+  internalScore: number | null;
   score: number | null;
   absent: boolean;
 }
@@ -568,7 +653,10 @@ export interface ErpSubjectMarksResponse {
   grade: string;
   section: string;
   subject: string;
+  examMax: number;
+  internalMax: number;
   maxMarks: number;
+  hasInternals: boolean;
   alreadyEntered: boolean;
   enteredByName: string;
   updatedAt: string;
@@ -577,7 +665,12 @@ export interface ErpSubjectMarksResponse {
 
 export interface ErpProgressSubjectRow {
   subject: string;
+  examMax: number;
+  internalMax: number;
   maxMarks: number;
+  hasInternals: boolean;
+  examScore: number | null;
+  internalScore: number | null;
   score: number | null;
   absent: boolean;
   percentage: number;
@@ -638,8 +731,13 @@ export async function saveSubjectMarks(payload: {
   grade: string;
   section: string;
   subject: string;
-  maxMarks: number;
-  entries: Array<{ admissionNo: string; score: number | null; absent: boolean }>;
+  entries: Array<{
+    admissionNo: string;
+    examScore: number | null;
+    internalScore: number | null;
+    score: number | null;
+    absent: boolean;
+  }>;
 }): Promise<{ ok: boolean; savedCount: number }> {
   const response = await fetch(getBackendUrl("/api/erp/exams/marks"), {
     method: "POST",

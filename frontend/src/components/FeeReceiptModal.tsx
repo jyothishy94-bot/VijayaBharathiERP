@@ -2,6 +2,11 @@ import React from "react";
 import { Download, Printer, X, CheckCircle2 } from "lucide-react";
 import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
 import { ErpFeePayment } from "@/lib/erpApi";
+import {
+  downloadFormattedDocument,
+  escapeHtml,
+  printFormattedDocument,
+} from "@/lib/exportDoc";
 
 export interface ReceiptStudentInfo {
   admissionNo: string;
@@ -44,12 +49,8 @@ export function FeeReceiptModal({
 
   const netPayable = Math.max(0, totalFee - concession);
 
-  const handlePrint = () => {
-    window.print();
-  };
-
-  const handleDownloadSummary = () => {
-    const lines = [
+  const buildReceiptExportPayload = () => {
+    const plainLines = [
       "==================================================",
       "   VIJAYA BHARATHI ENGLISH MEDIUM HIGH SCHOOL",
       "           Madanapalle, Andhra Pradesh",
@@ -78,15 +79,45 @@ export function FeeReceiptModal({
       .filter(Boolean)
       .join("\n");
 
-    const blob = new Blob([lines], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${payment.receiptNo}_${student.admissionNo}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const htmlBody = `
+      <div style="display:flex;justify-content:space-between;background:#FDF6EC;border:1px solid #fde68a;border-radius:10px;padding:12px;font-size:13px;">
+        <div><strong>Receipt No.:</strong> ${escapeHtml(payment.receiptNo)}</div>
+        <div><strong>Date:</strong> ${escapeHtml(payment.date)}</div>
+      </div>
+      <table>
+        <tbody>
+          <tr><th>Student Name</th><td><strong>${escapeHtml(student.studentName)}</strong></td></tr>
+          <tr><th>Admission No.</th><td>${escapeHtml(student.admissionNo)}</td></tr>
+          <tr><th>Class &amp; Section</th><td>${escapeHtml(student.grade)} - Section ${escapeHtml(student.section)}</td></tr>
+          ${student.guardianName ? `<tr><th>Parent / Guardian</th><td>${escapeHtml(student.guardianName)}</td></tr>` : ""}
+          <tr><th>Fee Head</th><td><strong>${escapeHtml(payment.feeHead)}</strong></td></tr>
+          <tr><th>Payment Mode</th><td>${escapeHtml(payment.paymentMode)}</td></tr>
+          ${payment.remarks ? `<tr><th>Remarks</th><td>${escapeHtml(payment.remarks)}</td></tr>` : ""}
+          <tr><th>Amount Paid</th><td><strong style="color:#047857;font-size:16px;">${escapeHtml(formatINR(payment.amount))}</strong></td></tr>
+        </tbody>
+      </table>
+      <div class="summary-grid">
+        <div class="summary-box"><div class="summary-label">Net Fee</div><div class="summary-value">${escapeHtml(formatINR(netPayable))}</div></div>
+        <div class="summary-box"><div class="summary-label">Total Paid</div><div class="summary-value">${escapeHtml(formatINR(paidAmount))}</div></div>
+        <div class="summary-box"><div class="summary-label">Balance Due</div><div class="summary-value">${escapeHtml(formatINR(balanceDue))}</div></div>
+      </div>
+      <p style="margin-top:16px;font-size:12px;color:#475569;">Status: <strong>PAID &amp; VERIFIED</strong> &bull; Recorded By: ${escapeHtml(payment.recordedBy || "Principal Office")}</p>
+    `;
+
+    return {
+      filename: `${payment.receiptNo}_${student.admissionNo}`,
+      title: `Fee Receipt ${payment.receiptNo}`,
+      htmlBody,
+      plainText: plainLines,
+    };
+  };
+
+  const handlePrint = async () => {
+    await printFormattedDocument(buildReceiptExportPayload());
+  };
+
+  const handleDownloadSummary = async () => {
+    await downloadFormattedDocument(buildReceiptExportPayload());
   };
 
   return (

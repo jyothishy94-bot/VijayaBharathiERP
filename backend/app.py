@@ -3619,15 +3619,18 @@ def erp_student_fee_route(admission_no):
 # --- ERP Phase 3B: LEAP-Style Exam Marks & Generated Student Progress Card (erp_exams) ---
 
 DEFAULT_EXAM_NAMES = ["FA-1", "FA-2", "SA-1", "FA-3", "FA-4", "SA-2"]
-DEFAULT_EXAM_SUBJECTS = [
+BASE_EXAM_SUBJECTS = [
     "Telugu",
     "Hindi",
     "English",
     "Mathematics",
-    "General Science",
+    "Physics",
+    "Biology",
     "Social Studies",
-    "Computers / IIT",
+    "Computer",
 ]
+IIT_ELIGIBLE_GRADES = ("Class 6", "Class 7", "Class 8", "Class 9")
+SMALL_SA_SUBJECTS = ("Physics", "Biology")
 
 
 def _calculate_grade(percentage):
@@ -3648,8 +3651,105 @@ def _calculate_grade(percentage):
     return "E"
 
 
-def _default_max_marks_for_exam(exam_name):
-    return 20.0 if str(exam_name or "").strip().upper().startswith("FA") else 100.0
+def _canonical_subject_name(raw_subject):
+    cleaned = str(raw_subject or "").strip()
+    lower_map = {s.lower(): s for s in BASE_EXAM_SUBJECTS}
+    lower_map["iit"] = "IIT"
+    return lower_map.get(cleaned.lower(), cleaned)
+
+
+def _get_subject_scheme(exam_name, grade, section, subject):
+    norm_grade = _normalize_erp_grade(grade) or str(grade or "").strip()
+    norm_section = _normalize_erp_section(section)
+    canon_subject = _canonical_subject_name(subject)
+    is_fa = str(exam_name or "").strip().upper().startswith("FA")
+
+    if canon_subject == "IIT":
+        eligible = (norm_grade in IIT_ELIGIBLE_GRADES) and (norm_section == "D")
+        return {
+            "eligible": eligible,
+            "subject": "IIT",
+            "examMax": 75.0,
+            "internalMax": 0.0,
+            "totalMax": 75.0,
+            "hasInternals": False,
+            "error": "" if eligible else "IIT is only applicable for Class 6 to Class 9 Section D.",
+        }
+
+    if canon_subject not in BASE_EXAM_SUBJECTS:
+        return {
+            "eligible": False,
+            "subject": canon_subject,
+            "examMax": 0.0,
+            "internalMax": 0.0,
+            "totalMax": 0.0,
+            "hasInternals": False,
+            "error": f"Unsupported subject: {canon_subject}.",
+        }
+
+    if is_fa:
+        return {
+            "eligible": True,
+            "subject": canon_subject,
+            "examMax": 25.0,
+            "internalMax": 0.0,
+            "totalMax": 25.0,
+            "hasInternals": False,
+            "error": "",
+        }
+
+    if canon_subject in SMALL_SA_SUBJECTS:
+        return {
+            "eligible": True,
+            "subject": canon_subject,
+            "examMax": 40.0,
+            "internalMax": 10.0,
+            "totalMax": 50.0,
+            "hasInternals": True,
+            "error": "",
+        }
+
+    return {
+        "eligible": True,
+        "subject": canon_subject,
+        "examMax": 80.0,
+        "internalMax": 20.0,
+        "totalMax": 100.0,
+        "hasInternals": True,
+        "error": "",
+    }
+
+
+def _extract_subject_scores(raw_entry, scheme):
+    if not isinstance(raw_entry, dict):
+        return None, None, None, False
+    absent = bool(raw_entry.get("absent"))
+    if absent:
+        return None, None, None, True
+
+    has_internals = bool(scheme.get("hasInternals"))
+    exam_max = float(scheme.get("examMax") or 0)
+    internal_max = float(scheme.get("internalMax") or 0)
+
+    raw_exam = raw_entry.get("examScore")
+    raw_int = raw_entry.get("internalScore")
+    raw_score = raw_entry.get("score")
+
+    if raw_exam is not None:
+        exam_score = round(float(raw_exam), 1)
+        internal_score = round(float(raw_int if raw_int is not None else 0.0), 1)
+        total_score = round(exam_score + internal_score, 1)
+        return exam_score, internal_score, total_score, False
+
+    if raw_score is not None:
+        total_score = round(float(raw_score), 1)
+        if has_internals:
+            exam_score = round(min(total_score, exam_max), 1)
+            internal_score = round(min(internal_max, max(0.0, total_score - exam_score)), 1)
+            return exam_score, internal_score, total_score, False
+        return total_score, 0.0, total_score, False
+
+    return None, None, None, False
 
 
 def _exam_doc_id(exam_name, grade, section, subject):
@@ -3674,10 +3774,16 @@ def erp_exams_marks_route():
         raw_section = request.args.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
         grade = _normalize_erp_grade(raw_grade)
         section = _normalize_erp_section(raw_section)
-        subject = str(request.args.get("subject") or "Mathematics").strip() or "Mathematics"
+        raw_subject = str(request.args.get("subject") or "Mathematics").strip() or "Mathematics"
 
         if not grade or not section:
             return jsonify({"error": "Valid grade and section are required."}), 400
+
+        scheme = _get_subject_scheme(exam_name, grade, section, raw_subject)
+        if not scheme["eligible"]:
+            return jsonify({"error": scheme["error"]}), 400
+
+        subject = scheme["subject"]
 
         try:
             all_students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
@@ -3703,26 +3809,20 @@ def erp_exams_marks_route():
             None,
         )
 
-        max_marks = float((target_doc or {}).get("maxMarks") or _default_max_marks_for_exam(exam_name))
         marks_map = (target_doc or {}).get("marks") or {}
-
         students_out = []
         for stu in class_students:
             adm_no = str(stu.get("admissionNo") or "").strip().upper()
             raw_entry = marks_map.get(adm_no)
-            if isinstance(raw_entry, dict):
-                absent = bool(raw_entry.get("absent"))
-                raw_score = raw_entry.get("score")
-                score = None if (absent or raw_score is None) else float(raw_score)
-            else:
-                absent = False
-                score = None
+            exam_score, internal_score, total_score, absent = _extract_subject_scores(raw_entry, scheme)
 
             students_out.append({
                 "admissionNo": adm_no,
                 "rollNo": str(stu.get("rollNo") or ""),
                 "studentName": str(stu.get("studentName") or ""),
-                "score": score,
+                "examScore": exam_score,
+                "internalScore": internal_score,
+                "score": total_score,
                 "absent": absent,
             })
 
@@ -3731,7 +3831,10 @@ def erp_exams_marks_route():
             "grade": grade,
             "section": section,
             "subject": subject,
-            "maxMarks": max_marks,
+            "examMax": scheme["examMax"],
+            "internalMax": scheme["internalMax"],
+            "maxMarks": scheme["totalMax"],
+            "hasInternals": scheme["hasInternals"],
             "alreadyEntered": bool(target_doc),
             "enteredByName": (target_doc or {}).get("enteredByName", ""),
             "updatedAt": (target_doc or {}).get("updatedAt", ""),
@@ -3743,17 +3846,20 @@ def erp_exams_marks_route():
     exam_name = str(data.get("examName") or "").strip()
     grade = _normalize_erp_grade(data.get("grade") or (user.get("assignedGrade") if role == "teacher" else ""))
     section = _normalize_erp_section(data.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A")
-    subject = str(data.get("subject") or "").strip()
+    raw_subject = str(data.get("subject") or "").strip()
 
-    if not exam_name or not grade or not section or not subject:
+    if not exam_name or not grade or not section or not raw_subject:
         return jsonify({"error": "examName, grade, section, and subject are required."}), 400
 
-    try:
-        max_marks = float(data.get("maxMarks") or _default_max_marks_for_exam(exam_name))
-        if max_marks <= 0:
-            raise ValueError
-    except (TypeError, ValueError):
-        return jsonify({"error": "maxMarks must be a positive number."}), 400
+    scheme = _get_subject_scheme(exam_name, grade, section, raw_subject)
+    if not scheme["eligible"]:
+        return jsonify({"error": scheme["error"]}), 400
+
+    subject = scheme["subject"]
+    exam_max = scheme["examMax"]
+    internal_max = scheme["internalMax"]
+    total_max = scheme["totalMax"]
+    has_internals = scheme["hasInternals"]
 
     raw_entries = data.get("entries")
     if isinstance(raw_entries, dict):
@@ -3774,19 +3880,62 @@ def erp_exams_marks_route():
         if not adm_no:
             continue
         absent = bool(item.get("absent"))
-        raw_score = item.get("score")
         if absent:
-            normalized_marks[adm_no] = {"score": None, "absent": True}
+            normalized_marks[adm_no] = {
+                "examScore": None,
+                "internalScore": None,
+                "score": None,
+                "absent": True,
+            }
             continue
-        if raw_score is None or str(raw_score).strip() == "":
-            continue
-        try:
-            score = round(float(raw_score), 1)
-        except (TypeError, ValueError):
-            return jsonify({"error": f"Invalid score for {adm_no}: {raw_score}"}), 400
-        if score < 0 or score > max_marks:
-            return jsonify({"error": f"Score for {adm_no} ({score}) must be between 0 and {max_marks}."}), 400
-        normalized_marks[adm_no] = {"score": score, "absent": False}
+
+        if has_internals:
+            raw_exam_score = item.get("examScore")
+            raw_internal_score = item.get("internalScore")
+            exam_blank = raw_exam_score is None or str(raw_exam_score).strip() == ""
+            int_blank = raw_internal_score is None or str(raw_internal_score).strip() == ""
+            if exam_blank and int_blank:
+                continue
+            try:
+                exam_val = round(float(0.0 if exam_blank else raw_exam_score), 1)
+                internal_val = round(float(0.0 if int_blank else raw_internal_score), 1)
+            except (TypeError, ValueError):
+                return jsonify({"error": f"Invalid exam/internal marks for {adm_no}."}), 400
+            if exam_val < 0 or exam_val > exam_max:
+                return jsonify({
+                    "error": f"Exam marks for {adm_no} ({exam_val}) must be between 0 and {exam_max}."
+                }), 400
+            if internal_val < 0 or internal_val > internal_max:
+                return jsonify({
+                    "error": f"Internal marks for {adm_no} ({internal_val}) must be between 0 and {internal_max}."
+                }), 400
+            total_val = round(exam_val + internal_val, 1)
+            normalized_marks[adm_no] = {
+                "examScore": exam_val,
+                "internalScore": internal_val,
+                "score": total_val,
+                "absent": False,
+            }
+        else:
+            raw_score = item.get("score")
+            if raw_score is None or str(raw_score).strip() == "":
+                raw_score = item.get("examScore")
+            if raw_score is None or str(raw_score).strip() == "":
+                continue
+            try:
+                score_val = round(float(raw_score), 1)
+            except (TypeError, ValueError):
+                return jsonify({"error": f"Invalid score for {adm_no}: {raw_score}"}), 400
+            if score_val < 0 or score_val > total_max:
+                return jsonify({
+                    "error": f"Score for {adm_no} ({score_val}) must be between 0 and {total_max}."
+                }), 400
+            normalized_marks[adm_no] = {
+                "examScore": score_val,
+                "internalScore": 0.0,
+                "score": score_val,
+                "absent": False,
+            }
 
     if not normalized_marks:
         return jsonify({"error": "Enter marks or mark absent for at least one student."}), 400
@@ -3799,7 +3948,10 @@ def erp_exams_marks_route():
         "grade": grade,
         "section": section,
         "subject": subject,
-        "maxMarks": max_marks,
+        "examMax": exam_max,
+        "internalMax": internal_max,
+        "maxMarks": total_max,
+        "hasInternals": has_internals,
         "marks": normalized_marks,
         "enteredBy": user.get("username", ""),
         "enteredByName": user.get("name", user.get("username", "")),
@@ -3863,15 +4015,18 @@ def erp_exams_progress_route(admission_no):
             continue
 
         exam_name = str(doc.get("examName") or "Exam").strip()
-        subject = str(doc.get("subject") or "Subject").strip()
-        max_m = float(doc.get("maxMarks") or _default_max_marks_for_exam(exam_name))
-        absent = bool(entry.get("absent"))
-        raw_score = entry.get("score")
-        score = None if (absent or raw_score is None) else float(raw_score)
-        if not absent and score is None:
+        raw_subject = str(doc.get("subject") or "").strip()
+        scheme = _get_subject_scheme(exam_name, stu_grade, stu_section, raw_subject)
+        if not scheme["eligible"]:
             continue
 
-        pct = round((score / max_m) * 100, 1) if (score is not None and max_m > 0) else 0.0
+        subject = scheme["subject"]
+        exam_score, internal_score, total_score, absent = _extract_subject_scores(entry, scheme)
+        if not absent and total_score is None:
+            continue
+
+        total_max = scheme["totalMax"]
+        pct = round((total_score / total_max) * 100, 1) if (total_score is not None and total_max > 0) else 0.0
         grade_letter = "AB" if absent else _calculate_grade(pct)
         passed = False if absent else (pct >= 35.0)
 
@@ -3884,21 +4039,26 @@ def erp_exams_progress_route(admission_no):
         })
         bucket["subjects"].append({
             "subject": subject,
-            "maxMarks": max_m,
-            "score": score,
+            "examMax": scheme["examMax"],
+            "internalMax": scheme["internalMax"],
+            "maxMarks": total_max,
+            "hasInternals": scheme["hasInternals"],
+            "examScore": exam_score,
+            "internalScore": internal_score,
+            "score": total_score,
             "absent": absent,
             "percentage": pct,
             "grade": grade_letter,
             "passed": passed,
         })
-        bucket["totalMax"] += max_m
-        if score is not None:
-            bucket["totalObtained"] += score
+        bucket["totalMax"] += total_max
+        if total_score is not None:
+            bucket["totalObtained"] += total_score
         if not passed:
             bucket["allPassed"] = False
 
     order_map = {name.lower(): idx for idx, name in enumerate(DEFAULT_EXAM_NAMES)}
-    subj_order = {s.lower(): idx for idx, s in enumerate(DEFAULT_EXAM_SUBJECTS)}
+    subj_order = {s.lower(): idx for idx, s in enumerate(BASE_EXAM_SUBJECTS + ["IIT"])}
 
     exams_out = []
     for ename in sorted(exams_by_name.keys(), key=lambda n: (order_map.get(n.lower(), 99), n)):

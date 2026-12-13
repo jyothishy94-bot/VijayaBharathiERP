@@ -462,7 +462,23 @@ class TestBackend(unittest.TestCase):
             )
             self.assertEqual(forbidden_fee.status_code, 403)
 
-            # 9. Phase 3 LEAP Exam Marks & Progress Card (erp_exams)
+            # 9. Phase 3 LEAP Exam Marks & Subject/Internals Schemes (erp_exams)
+            bad_iit_get = self.app.get(
+                "/api/erp/exams/marks?examName=FA-1&grade=Class%206&section=B&subject=IIT",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertEqual(bad_iit_get.status_code, 400)
+            self.assertIn("Class 6 to Class 9 Section D", json.loads(bad_iit_get.data)["error"])
+
+            fa_get = self.app.get(
+                "/api/erp/exams/marks?examName=FA-1&grade=Class%206&section=B&subject=Physics",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertEqual(fa_get.status_code, 200)
+            fa_meta = json.loads(fa_get.data)
+            self.assertEqual(fa_meta["maxMarks"], 25.0)
+            self.assertFalse(fa_meta["hasInternals"])
+
             marks_save = self.app.post(
                 "/api/erp/exams/marks",
                 data=json.dumps({
@@ -470,8 +486,7 @@ class TestBackend(unittest.TestCase):
                     "grade": "Class 6",
                     "section": "B",
                     "subject": "Mathematics",
-                    "maxMarks": 20,
-                    "entries": [{"admissionNo": "VBHS-9001", "score": 19, "absent": False}],
+                    "entries": [{"admissionNo": "VBHS-9001", "score": 23, "absent": False}],
                 }),
                 headers={"X-ERP-Token": teacher_token},
                 content_type="application/json",
@@ -479,15 +494,74 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(marks_save.status_code, 200)
             self.assertEqual(json.loads(marks_save.data)["savedCount"], 1)
 
+            # SA-1 Physics (40 Exam + 10 Internals = 50)
+            bad_phys = self.app.post(
+                "/api/erp/exams/marks",
+                data=json.dumps({
+                    "examName": "SA-1",
+                    "grade": "Class 6",
+                    "section": "B",
+                    "subject": "Physics",
+                    "entries": [{"admissionNo": "VBHS-9001", "examScore": 45, "internalScore": 8, "absent": False}],
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(bad_phys.status_code, 400)
+
+            sa_phys = self.app.post(
+                "/api/erp/exams/marks",
+                data=json.dumps({
+                    "examName": "SA-1",
+                    "grade": "Class 6",
+                    "section": "B",
+                    "subject": "Physics",
+                    "entries": [{"admissionNo": "VBHS-9001", "examScore": 36, "internalScore": 9, "absent": False}],
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(sa_phys.status_code, 200)
+
+            # SA-1 Telugu (80 Exam + 20 Internals = 100)
+            sa_tel = self.app.post(
+                "/api/erp/exams/marks",
+                data=json.dumps({
+                    "examName": "SA-1",
+                    "grade": "Class 6",
+                    "section": "B",
+                    "subject": "Telugu",
+                    "entries": [{"admissionNo": "VBHS-9001", "examScore": 74, "internalScore": 18, "absent": False}],
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(sa_tel.status_code, 200)
+
+            # IIT eligible for Class 6 Section D (75 max, no internals)
+            sa_iit_d = self.app.get(
+                "/api/erp/exams/marks?examName=SA-1&grade=Class%206&section=D&subject=IIT",
+                headers={"X-ERP-Token": staff_token},
+            )
+            self.assertEqual(sa_iit_d.status_code, 200)
+            iit_meta = json.loads(sa_iit_d.data)
+            self.assertEqual(iit_meta["maxMarks"], 75.0)
+            self.assertFalse(iit_meta["hasInternals"])
+
             prog_res = self.app.get(
                 "/api/erp/exams/progress/VBHS-9001",
                 headers={"X-ERP-Token": parent_token},
             )
             self.assertEqual(prog_res.status_code, 200)
             prog_data = json.loads(prog_res.data)
-            self.assertEqual(prog_data["selectedExam"], "FA-1")
-            self.assertEqual(prog_data["exams"][0]["overallGrade"], "A1")
-            self.assertEqual(prog_data["exams"][0]["resultStatus"], "PASS")
+            self.assertEqual(prog_data["availableExams"], ["FA-1", "SA-1"])
+            fa1_card = next(e for e in prog_data["exams"] if e["examName"] == "FA-1")
+            self.assertEqual(fa1_card["overallGrade"], "A1")
+            sa1_card = next(e for e in prog_data["exams"] if e["examName"] == "SA-1")
+            self.assertEqual(sa1_card["totalObtained"], 137.0)
+            self.assertEqual(sa1_card["totalMax"], 150.0)
+            self.assertEqual(sa1_card["overallGrade"], "A1")
+            self.assertEqual(sa1_card["resultStatus"], "PASS")
 
             forbidden_prog = self.app.get(
                 "/api/erp/exams/progress/VBHS-9999",

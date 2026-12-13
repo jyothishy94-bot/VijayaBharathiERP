@@ -4,13 +4,16 @@ import {
   Award,
   CheckCircle2,
   FileSpreadsheet,
+  Info,
   Loader2,
-  Printer,
   Save,
   Users,
 } from "lucide-react";
-import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
 import { ErpLayout } from "@/components/ErpLayout";
+import {
+  ProgressCardView,
+  getGradeBadgeStyle,
+} from "@/components/ProgressCardView";
 import { useToast } from "@/hooks/use-toast";
 import {
   ErpProgressExamCard,
@@ -21,6 +24,9 @@ import {
   fetchSubjectMarks,
   getStoredErpToken,
   getStoredErpUser,
+  getSubjectMarksScheme,
+  getSubjectsForClassSection,
+  isIitEligible,
   saveSubjectMarks,
 } from "@/lib/erpApi";
 
@@ -40,15 +46,6 @@ const CLASS_OPTIONS = [
   "Class 10",
 ];
 const SECTION_OPTIONS = ["A", "B", "C", "D"];
-const SUBJECT_OPTIONS = [
-  "Telugu",
-  "Hindi",
-  "English",
-  "Mathematics",
-  "General Science",
-  "Social Studies",
-  "Computers / IIT",
-];
 
 function calculateLeapGrade(percentage: number): string {
   if (percentage >= 91) return "A1";
@@ -61,20 +58,25 @@ function calculateLeapGrade(percentage: number): string {
   return "E";
 }
 
-function defaultMaxForExam(exam: string): number {
-  return exam.toUpperCase().startsWith("FA") ? 20 : 100;
-}
-
-function getGradeBadgeStyle(grade: string): string {
-  if (grade === "AB") return "bg-amber-100 text-amber-800 border-amber-300";
-  if (grade === "E") return "bg-rose-100 text-rose-800 border-rose-300";
-  if (grade === "A1" || grade === "A2")
-    return "bg-emerald-100 text-emerald-800 border-emerald-300";
-  if (grade === "B1" || grade === "B2")
-    return "bg-sky-100 text-sky-800 border-sky-300";
-  if (grade === "C1" || grade === "C2" || grade === "D")
-    return "bg-amber-50 text-amber-800 border-amber-200";
-  return "bg-slate-100 text-slate-500 border-slate-200";
+function getSchemeBannerText(
+  examName: string,
+  subject: string,
+  examMax: number,
+  internalMax: number,
+  totalMax: number,
+  hasInternals: boolean
+): string {
+  const isIit = subject === "IIT";
+  if (hasInternals) {
+    return `${examName} • Exam: ${examMax} + Internals: ${internalMax} = Total: ${totalMax}`;
+  }
+  if (isIit) {
+    const isFa = examName.toUpperCase().startsWith("FA");
+    return isFa
+      ? `${examName} • IIT Max Marks: ${totalMax} (No Internals)`
+      : `${examName} • IIT Exam: ${totalMax} (No Internals)`;
+  }
+  return `${examName} • Max Marks: ${totalMax} (No Internals)`;
 }
 
 export default function ErpMarks() {
@@ -92,14 +94,13 @@ export default function ErpMarks() {
     () => user?.assignedSection || "A"
   );
   const [subject, setSubject] = useState<string>("Mathematics");
-  const [maxMarks, setMaxMarks] = useState<string>("20");
 
   // Entry state
   const [students, setStudents] = useState<ErpSubjectMarkStudent[]>([]);
   const [alreadyEntered, setAlreadyEntered] = useState<boolean>(false);
   const [enteredByName, setEnteredByName] = useState<string>("");
   const [draftScores, setDraftScores] = useState<
-    Record<string, { scoreStr: string; absent: boolean }>
+    Record<string, { examStr: string; internalStr: string; absent: boolean }>
   >({});
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -112,6 +113,9 @@ export default function ErpMarks() {
   const [previewExam, setPreviewExam] = useState<string>("FA-1");
   const [isLoadingPreview, setIsLoadingPreview] = useState<boolean>(false);
 
+  const subjectOptions = getSubjectsForClassSection(grade, section);
+  const scheme = getSubjectMarksScheme(examName, subject);
+
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
       setLocation("/");
@@ -122,13 +126,31 @@ export default function ErpMarks() {
     }
   }, [user, setLocation]);
 
-  const handleExamChange = (newExam: string) => {
-    setExamName(newExam);
-    setMaxMarks(String(defaultMaxForExam(newExam)));
-    setPreviewExam(newExam);
+  // Ensure IIT resets to Telugu if class/section becomes ineligible
+  useEffect(() => {
+    if (subject === "IIT" && !isIitEligible(grade, section)) {
+      setSubject("Telugu");
+    }
+  }, [grade, section, subject]);
+
+  const handleGradeChange = (newGrade: string) => {
+    setGrade(newGrade);
+    if (subject === "IIT" && !isIitEligible(newGrade, section)) {
+      setSubject("Telugu");
+    }
+  };
+
+  const handleSectionChange = (newSection: string) => {
+    setSection(newSection);
+    if (subject === "IIT" && !isIitEligible(grade, newSection)) {
+      setSubject("Telugu");
+    }
   };
 
   const loadMarksSheet = useCallback(async () => {
+    if (subject === "IIT" && !isIitEligible(grade, section)) {
+      return;
+    }
     setIsLoading(true);
     setErrorMsg("");
     try {
@@ -136,19 +158,26 @@ export default function ErpMarks() {
       setStudents(data.students);
       setAlreadyEntered(data.alreadyEntered);
       setEnteredByName(data.enteredByName || "");
-      if (data.alreadyEntered && data.maxMarks > 0) {
-        setMaxMarks(String(data.maxMarks));
-      } else {
-        setMaxMarks(String(defaultMaxForExam(examName)));
-      }
-      const nextDraft: Record<string, { scoreStr: string; absent: boolean }> =
-        {};
+      const nextDraft: Record<
+        string,
+        { examStr: string; internalStr: string; absent: boolean }
+      > = {};
       for (const stu of data.students) {
+        const examVal = data.hasInternals
+          ? stu.examScore !== null && stu.examScore !== undefined
+            ? String(stu.examScore)
+            : ""
+          : stu.score !== null && stu.score !== undefined
+            ? String(stu.score)
+            : "";
+        const intVal = data.hasInternals
+          ? stu.internalScore !== null && stu.internalScore !== undefined
+            ? String(stu.internalScore)
+            : ""
+          : "";
         nextDraft[stu.admissionNo] = {
-          scoreStr:
-            stu.score !== null && stu.score !== undefined
-              ? String(stu.score)
-              : "",
+          examStr: examVal,
+          internalStr: intVal,
           absent: Boolean(stu.absent),
         };
       }
@@ -211,43 +240,52 @@ export default function ErpMarks() {
 
   if (!user || user.role === "parent") return null;
 
-  const maxMarksNum = Number(maxMarks) || 0;
-
-  const updateScore = (admissionNo: string, value: string) => {
-    setDraftScores((prev) => ({
-      ...prev,
-      [admissionNo]: {
-        scoreStr: value,
+  const updateField = (
+    admissionNo: string,
+    field: "examStr" | "internalStr",
+    value: string
+  ) => {
+    setDraftScores((prev) => {
+      const curr = prev[admissionNo] || {
+        examStr: "",
+        internalStr: "",
         absent: false,
-      },
-    }));
+      };
+      return {
+        ...prev,
+        [admissionNo]: {
+          ...curr,
+          [field]: value,
+          absent: false,
+        },
+      };
+    });
   };
 
   const toggleAbsent = (admissionNo: string) => {
     setDraftScores((prev) => {
-      const curr = prev[admissionNo] || { scoreStr: "", absent: false };
+      const curr = prev[admissionNo] || {
+        examStr: "",
+        internalStr: "",
+        absent: false,
+      };
+      const nextAbsent = !curr.absent;
       return {
         ...prev,
         [admissionNo]: {
-          scoreStr: !curr.absent ? "" : curr.scoreStr,
-          absent: !curr.absent,
+          examStr: nextAbsent ? "" : curr.examStr,
+          internalStr: nextAbsent ? "" : curr.internalStr,
+          absent: nextAbsent,
         },
       };
     });
   };
 
   const handleSaveMarks = async () => {
-    if (maxMarksNum <= 0) {
-      toast({
-        title: "Invalid Max Marks",
-        description: "Max marks must be greater than 0.",
-        variant: "destructive",
-      });
-      return;
-    }
-
     const entries: Array<{
       admissionNo: string;
+      examScore: number | null;
+      internalScore: number | null;
       score: number | null;
       absent: boolean;
     }> = [];
@@ -258,31 +296,77 @@ export default function ErpMarks() {
       if (item.absent) {
         entries.push({
           admissionNo: stu.admissionNo,
+          examScore: null,
+          internalScore: null,
           score: null,
           absent: true,
         });
         continue;
       }
-      const trimmed = item.scoreStr.trim();
-      if (trimmed === "") continue;
-      const numericScore = Number(trimmed);
-      if (
-        Number.isNaN(numericScore) ||
-        numericScore < 0 ||
-        numericScore > maxMarksNum
-      ) {
-        toast({
-          title: "Invalid Marks Entry",
-          description: `${stu.studentName}: marks must be between 0 and ${maxMarksNum}.`,
-          variant: "destructive",
+
+      if (scheme.hasInternals) {
+        const examTrim = item.examStr.trim();
+        const intTrim = item.internalStr.trim();
+        if (examTrim === "" && intTrim === "") continue;
+
+        const examVal = examTrim === "" ? 0 : Number(examTrim);
+        const intVal = intTrim === "" ? 0 : Number(intTrim);
+        if (
+          Number.isNaN(examVal) ||
+          examVal < 0 ||
+          examVal > scheme.examMax
+        ) {
+          toast({
+            title: "Invalid Exam Marks",
+            description: `${stu.studentName}: Exam marks must be between 0 and ${scheme.examMax}.`,
+            variant: "destructive",
+          });
+          return;
+        }
+        if (
+          Number.isNaN(intVal) ||
+          intVal < 0 ||
+          intVal > scheme.internalMax
+        ) {
+          toast({
+            title: "Invalid Internal Marks",
+            description: `${stu.studentName}: Internals must be between 0 and ${scheme.internalMax}.`,
+            variant: "destructive",
+          });
+          return;
+        }
+        const total = Math.round((examVal + intVal) * 10) / 10;
+        entries.push({
+          admissionNo: stu.admissionNo,
+          examScore: examVal,
+          internalScore: intVal,
+          score: total,
+          absent: false,
         });
-        return;
+      } else {
+        const scoreTrim = item.examStr.trim();
+        if (scoreTrim === "") continue;
+        const scoreVal = Number(scoreTrim);
+        if (
+          Number.isNaN(scoreVal) ||
+          scoreVal < 0 ||
+          scoreVal > scheme.totalMax
+        ) {
+          toast({
+            title: "Invalid Marks Entry",
+            description: `${stu.studentName}: marks must be between 0 and ${scheme.totalMax}.`,
+            variant: "destructive",
+          });
+          return;
+        }
+        entries.push({
+          admissionNo: stu.admissionNo,
+          examScore: scoreVal,
+          internalScore: 0,
+          score: scoreVal,
+          absent: false,
+        });
       }
-      entries.push({
-        admissionNo: stu.admissionNo,
-        score: numericScore,
-        absent: false,
-      });
     }
 
     if (entries.length === 0) {
@@ -301,7 +385,6 @@ export default function ErpMarks() {
         grade,
         section,
         subject,
-        maxMarks: maxMarksNum,
         entries,
       });
       toast({
@@ -324,6 +407,15 @@ export default function ErpMarks() {
   const activeExamCard: ErpProgressExamCard | undefined =
     progressData?.exams.find((e) => e.examName === previewExam) ||
     progressData?.exams[0];
+
+  const schemeBannerText = getSchemeBannerText(
+    examName,
+    subject,
+    scheme.examMax,
+    scheme.internalMax,
+    scheme.totalMax,
+    scheme.hasInternals
+  );
 
   return (
     <ErpLayout user={user} title="LEAP Marks Entry" showBack>
@@ -364,7 +456,10 @@ export default function ErpMarks() {
             </label>
             <select
               value={examName}
-              onChange={(e) => handleExamChange(e.target.value)}
+              onChange={(e) => {
+                setExamName(e.target.value);
+                setPreviewExam(e.target.value);
+              }}
               className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
             >
               {EXAM_OPTIONS.map((ex) => (
@@ -380,7 +475,7 @@ export default function ErpMarks() {
             </label>
             <select
               value={grade}
-              onChange={(e) => setGrade(e.target.value)}
+              onChange={(e) => handleGradeChange(e.target.value)}
               className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
             >
               {CLASS_OPTIONS.map((cls) => (
@@ -396,7 +491,7 @@ export default function ErpMarks() {
             </label>
             <select
               value={section}
-              onChange={(e) => setSection(e.target.value)}
+              onChange={(e) => handleSectionChange(e.target.value)}
               className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
             >
               {SECTION_OPTIONS.map((sec) => (
@@ -409,37 +504,30 @@ export default function ErpMarks() {
         </div>
 
         {activeTab === "entry" && (
-          <div className="grid grid-cols-3 gap-2">
-            <div className="col-span-2">
+          <>
+            <div>
               <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
                 Subject
               </label>
               <select
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
+                className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
               >
-                {SUBJECT_OPTIONS.map((sub) => (
+                {subjectOptions.map((sub) => (
                   <option key={sub} value={sub}>
                     {sub}
                   </option>
                 ))}
               </select>
             </div>
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
-                Max Marks
-              </label>
-              <input
-                type="number"
-                min={1}
-                step="any"
-                value={maxMarks}
-                onChange={(e) => setMaxMarks(e.target.value)}
-                className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 text-center outline-none focus:border-[#244B3C]"
-              />
+
+            {/* Scheme Info Banner */}
+            <div className="bg-[#FDF6EC] border border-amber-200 rounded-xl px-3 py-2 flex items-center gap-2 text-xs font-bold text-[#244B3C]">
+              <Info className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{schemeBannerText}</span>
             </div>
-          </div>
+          </>
         )}
       </div>
 
@@ -497,79 +585,185 @@ export default function ErpMarks() {
             <div className="space-y-2.5 pb-24">
               {students.map((stu) => {
                 const draft = draftScores[stu.admissionNo] || {
-                  scoreStr: "",
+                  examStr: "",
+                  internalStr: "",
                   absent: false,
                 };
-                const numericScore =
-                  !draft.absent && draft.scoreStr.trim() !== ""
-                    ? Number(draft.scoreStr)
+
+                const hasAnyInput = scheme.hasInternals
+                  ? draft.examStr.trim() !== "" || draft.internalStr.trim() !== ""
+                  : draft.examStr.trim() !== "";
+
+                const examVal =
+                  draft.examStr.trim() !== "" ? Number(draft.examStr) : 0;
+                const intVal =
+                  scheme.hasInternals && draft.internalStr.trim() !== ""
+                    ? Number(draft.internalStr)
+                    : 0;
+                const totalScore =
+                  !draft.absent &&
+                  hasAnyInput &&
+                  !Number.isNaN(examVal) &&
+                  !Number.isNaN(intVal)
+                    ? Math.round((examVal + intVal) * 10) / 10
                     : null;
+
+                const pct =
+                  totalScore !== null && scheme.totalMax > 0
+                    ? Math.round((totalScore / scheme.totalMax) * 1000) / 10
+                    : null;
+
                 const liveGrade = draft.absent
                   ? "AB"
-                  : numericScore !== null &&
-                      !Number.isNaN(numericScore) &&
-                      maxMarksNum > 0
-                    ? calculateLeapGrade((numericScore / maxMarksNum) * 100)
+                  : pct !== null
+                    ? calculateLeapGrade(pct)
                     : "—";
 
                 return (
                   <div
                     key={stu.admissionNo}
-                    className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-2.5"
+                    className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-[#F5F7DC] text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
-                          #{stu.rollNo || "—"}
-                        </span>
-                        <p className="font-bold text-sm text-slate-900 truncate">
-                          {stu.studentName}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-[#F5F7DC] text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
+                            #{stu.rollNo || "—"}
+                          </span>
+                          <p className="font-bold text-sm text-slate-900 truncate">
+                            {stu.studentName}
+                          </p>
+                        </div>
+                        <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                          {stu.admissionNo}
                         </p>
                       </div>
-                      <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                        {stu.admissionNo}
-                      </p>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!scheme.hasInternals && (
+                          <input
+                            type="number"
+                            min={0}
+                            max={scheme.totalMax}
+                            step="any"
+                            disabled={draft.absent}
+                            value={draft.absent ? "" : draft.examStr}
+                            onChange={(e) =>
+                              updateField(
+                                stu.admissionNo,
+                                "examStr",
+                                e.target.value
+                              )
+                            }
+                            placeholder={
+                              draft.absent ? "AB" : `/ ${scheme.totalMax}`
+                            }
+                            className={`w-16 h-10 px-2 rounded-xl border text-center text-sm font-bold outline-none ${
+                              draft.absent
+                                ? "bg-slate-100 border-slate-200 text-slate-400"
+                                : "bg-[#F8FAFC] border-slate-300 text-slate-900 focus:border-[#244B3C]"
+                            }`}
+                          />
+                        )}
+
+                        {pct !== null && !draft.absent && (
+                          <span className="text-[11px] font-bold text-slate-600 px-1">
+                            {pct}%
+                          </span>
+                        )}
+
+                        <span
+                          className={`w-9 h-10 rounded-xl border flex items-center justify-center text-xs font-extrabold ${getGradeBadgeStyle(
+                            liveGrade
+                          )}`}
+                        >
+                          {liveGrade}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => toggleAbsent(stu.admissionNo)}
+                          className={`h-10 px-2.5 rounded-xl border text-xs font-extrabold transition-colors ${
+                            draft.absent
+                              ? "bg-rose-600 border-rose-600 text-white"
+                              : "bg-slate-50 border-slate-300 text-slate-700 hover:bg-rose-50"
+                          }`}
+                        >
+                          AB
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <input
-                        type="number"
-                        min={0}
-                        max={maxMarksNum || undefined}
-                        step="any"
-                        disabled={draft.absent}
-                        value={draft.absent ? "" : draft.scoreStr}
-                        onChange={(e) =>
-                          updateScore(stu.admissionNo, e.target.value)
-                        }
-                        placeholder={draft.absent ? "AB" : `/ ${maxMarks}`}
-                        className={`w-16 h-10 px-2 rounded-xl border text-center text-sm font-bold outline-none ${
-                          draft.absent
-                            ? "bg-slate-100 border-slate-200 text-slate-400"
-                            : "bg-[#F8FAFC] border-slate-300 text-slate-900 focus:border-[#244B3C]"
-                        }`}
-                      />
-
-                      <span
-                        className={`w-9 h-10 rounded-xl border flex items-center justify-center text-xs font-extrabold ${getGradeBadgeStyle(
-                          liveGrade
-                        )}`}
-                      >
-                        {liveGrade}
-                      </span>
-
-                      <button
-                        type="button"
-                        onClick={() => toggleAbsent(stu.admissionNo)}
-                        className={`h-10 px-2.5 rounded-xl border text-xs font-extrabold transition-colors ${
-                          draft.absent
-                            ? "bg-rose-600 border-rose-600 text-white"
-                            : "bg-slate-50 border-slate-300 text-slate-700 hover:bg-rose-50"
-                        }`}
-                      >
-                        AB
-                      </button>
-                    </div>
+                    {scheme.hasInternals && (
+                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 items-end">
+                        <div>
+                          <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                            Exam (/{scheme.examMax})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={scheme.examMax}
+                            step="any"
+                            disabled={draft.absent}
+                            value={draft.absent ? "" : draft.examStr}
+                            onChange={(e) =>
+                              updateField(
+                                stu.admissionNo,
+                                "examStr",
+                                e.target.value
+                              )
+                            }
+                            placeholder={draft.absent ? "AB" : `0-${scheme.examMax}`}
+                            className={`w-full h-10 px-2.5 rounded-xl border text-center text-sm font-bold outline-none ${
+                              draft.absent
+                                ? "bg-slate-100 border-slate-200 text-slate-400"
+                                : "bg-[#F8FAFC] border-slate-300 text-slate-900 focus:border-[#244B3C]"
+                            }`}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                            Internals (/{scheme.internalMax})
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={scheme.internalMax}
+                            step="any"
+                            disabled={draft.absent}
+                            value={draft.absent ? "" : draft.internalStr}
+                            onChange={(e) =>
+                              updateField(
+                                stu.admissionNo,
+                                "internalStr",
+                                e.target.value
+                              )
+                            }
+                            placeholder={
+                              draft.absent ? "AB" : `0-${scheme.internalMax}`
+                            }
+                            className={`w-full h-10 px-2.5 rounded-xl border text-center text-sm font-bold outline-none ${
+                              draft.absent
+                                ? "bg-slate-100 border-slate-200 text-slate-400"
+                                : "bg-[#F8FAFC] border-slate-300 text-slate-900 focus:border-[#244B3C]"
+                            }`}
+                          />
+                        </div>
+                        <div className="h-10 rounded-xl bg-[#FDF6EC] border border-amber-200 flex flex-col items-center justify-center">
+                          <span className="text-[9px] font-bold uppercase text-slate-500 leading-none">
+                            Total
+                          </span>
+                          <span className="text-xs font-extrabold text-[#244B3C] mt-0.5">
+                            {draft.absent
+                              ? "AB"
+                              : totalScore !== null
+                                ? `${totalScore}/${scheme.totalMax}`
+                                : `—/${scheme.totalMax}`}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -666,118 +860,12 @@ export default function ErpMarks() {
               </div>
 
               {activeExamCard && (
-                <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-                  <div className="bg-[#FDF6EC] px-4 py-3.5 border-b border-amber-200 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <img
-                        src={schoolLogo}
-                        alt="VBHS Crest"
-                        className="w-10 h-10 rounded-full object-cover border-2 border-[#244B3C] shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <h3 className="font-serif font-bold text-sm text-[#244B3C] truncate">
-                          Vijaya Bharathi English Medium High School
-                        </h3>
-                        <p className="text-[11px] text-slate-600">
-                          {progressData.student.studentName} ({progressData.student.admissionNo}) • {progressData.student.grade}-{progressData.student.section}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="p-2 rounded-xl bg-white border border-amber-300 text-[#244B3C] print:hidden shrink-0"
-                      aria-label="Print Progress Card"
-                    >
-                      <Printer className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Examination: {activeExamCard.examName}
-                      </span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                          activeExamCard.resultStatus === "PASS"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {activeExamCard.resultStatus}
-                      </span>
-                    </div>
-
-                    <div className="border border-slate-200 rounded-xl overflow-hidden">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-[#F8FAFC] border-b border-slate-200 text-[11px] text-slate-600 uppercase">
-                          <tr>
-                            <th className="py-2 px-3">Subject</th>
-                            <th className="py-2 px-2 text-right">Score</th>
-                            <th className="py-2 px-2 text-right">Max</th>
-                            <th className="py-2 px-2 text-right">%</th>
-                            <th className="py-2 px-3 text-center">Grade</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {activeExamCard.subjects.map((row) => (
-                            <tr key={row.subject}>
-                              <td className="py-2.5 px-3 font-semibold text-slate-900">
-                                {row.subject}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-bold text-slate-900">
-                                {row.absent ? "AB" : row.score}
-                              </td>
-                              <td className="py-2.5 px-2 text-right text-slate-500">
-                                {row.maxMarks}
-                              </td>
-                              <td className="py-2.5 px-2 text-right text-slate-700">
-                                {row.absent ? "—" : `${row.percentage}%`}
-                              </td>
-                              <td className="py-2.5 px-3 text-center">
-                                <span
-                                  className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${getGradeBadgeStyle(
-                                    row.grade
-                                  )}`}
-                                >
-                                  {row.grade}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3 grid grid-cols-3 gap-2 text-center text-xs">
-                      <div>
-                        <p className="text-[10px] text-slate-500 font-semibold">
-                          Total Marks
-                        </p>
-                        <p className="font-extrabold text-slate-900 mt-0.5">
-                          {activeExamCard.totalObtained} / {activeExamCard.totalMax}
-                        </p>
-                      </div>
-                      <div className="border-x border-slate-200">
-                        <p className="text-[10px] text-slate-500 font-semibold">
-                          Percentage
-                        </p>
-                        <p className="font-extrabold text-[#244B3C] mt-0.5">
-                          {activeExamCard.percentage}%
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-slate-500 font-semibold">
-                          Overall Grade
-                        </p>
-                        <p className="font-extrabold text-[#244B3C] mt-0.5">
-                          {activeExamCard.overallGrade}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <ProgressCardView
+                  student={progressData.student}
+                  examCard={activeExamCard}
+                  compactHeaderActionOnly
+                  onExportMessage={(msg) => toast({ title: msg })}
+                />
               )}
             </>
           )}
