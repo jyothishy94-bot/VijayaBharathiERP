@@ -1890,10 +1890,16 @@ ERP_ATTENDANCE_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_attendance.json")
 ERP_GRADE_ORDER = {grade: idx for idx, grade in enumerate(VALID_CLASSES)}
 ERP_CLASS_ALIASES = {grade.lower(): grade for grade in VALID_CLASSES}
 for _idx in range(1, 11):
+    _suffix = "st" if _idx == 1 else ("nd" if _idx == 2 else ("rd" if _idx == 3 else "th"))
     ERP_CLASS_ALIASES[str(_idx)] = f"Class {_idx}"
+    ERP_CLASS_ALIASES[f"{_idx}{_suffix}"] = f"Class {_idx}"
     ERP_CLASS_ALIASES[f"class{_idx}"] = f"Class {_idx}"
+    ERP_CLASS_ALIASES[f"class {_idx}{_suffix}"] = f"Class {_idx}"
+    ERP_CLASS_ALIASES[f"class{_idx}{_suffix}"] = f"Class {_idx}"
+    ERP_CLASS_ALIASES[f"{_idx}{_suffix} class"] = f"Class {_idx}"
     ERP_CLASS_ALIASES[f"grade {_idx}"] = f"Class {_idx}"
     ERP_CLASS_ALIASES[f"grade{_idx}"] = f"Class {_idx}"
+    ERP_CLASS_ALIASES[f"grade {_idx}{_suffix}"] = f"Class {_idx}"
 
 
 def _normalize_dob(dob_str):
@@ -1916,8 +1922,17 @@ def _normalize_erp_grade(raw_grade):
 
 
 def _normalize_erp_section(raw_section):
-    sec = re.sub(r"[^A-Za-z0-9]", "", str(raw_section or "").strip().upper())
-    return sec[:4] if sec else "A"
+    cleaned = re.sub(r"^SECTION\s*", "", str(raw_section or "").strip().upper())
+    sec = re.sub(r"[^A-Z]", "", cleaned)
+    if sec and sec[0] in ("A", "B", "C", "D"):
+        return sec[0]
+    return sec[0] if sec else "A"
+
+
+def _safe_student_doc_id(admission_no):
+    cleaned = str(admission_no or "").strip().upper().replace("/", "-")
+    sanitized = re.sub(r"[^A-Za-z0-9_.-]+", "_", cleaned).strip("_-")
+    return sanitized or uuid.uuid4().hex
 
 
 def _hash_erp_password(password, salt=None):
@@ -1951,29 +1966,68 @@ def _write_erp_tmp_json(filepath, records):
         json.dump(records, f, indent=2)
 
 
+def _safe_erp_doc_id(raw_id):
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(raw_id or "").strip())
+    return cleaned.strip("_") or uuid.uuid4().hex
+
+
+def _get_active_firestore_db(force_refresh=False):
+    global firestore_db
+    if firestore_db is not None and not force_refresh:
+        return firestore_db
+    if firebase_app is not None:
+        try:
+            if (
+                os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
+                or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+                or firebase_app.project_id
+            ):
+                firestore_db = firestore.client(app=firebase_app)
+                return firestore_db
+        except Exception as e:
+            print(f"Warning: Firestore client init failed: {e}")
+    return None
+
+
 def _load_erp_collection(collection_name, tmp_filepath):
     with file_lock:
-        if firestore_db is not None:
-            try:
-                items = []
-                for doc_snap in firestore_db.collection(collection_name).stream():
-                    item = doc_snap.to_dict() or {}
-                    item.setdefault("id", doc_snap.id)
-                    items.append(item)
-                return items
-            except Exception as e:
-                print(f"Warning: Firestore load {collection_name} failed, using /tmp fallback: {e}")
+        db_client = _get_active_firestore_db()
+        if db_client is not None:
+            last_err = None
+            for attempt in range(2):
+                try:
+                    client = db_client if attempt == 0 else _get_active_firestore_db(force_refresh=True)
+                    items = []
+                    for doc_snap in client.collection(collection_name).stream():
+                        item = doc_snap.to_dict() or {}
+                        item.setdefault("id", doc_snap.id)
+                        items.append(item)
+                    return items
+                except Exception as e:
+                    last_err = e
+                    print(f"Warning: Firestore load {collection_name} attempt {attempt + 1} failed: {e}")
+            raise RuntimeError(f"Failed to load {collection_name} from Cloud Firestore: {last_err}")
         return _read_erp_tmp_json(tmp_filepath, [])
 
 
 def _save_erp_doc(collection_name, tmp_filepath, doc_id, record):
+    safe_id = _safe_erp_doc_id(doc_id)
+    payload = dict(record)
+    payload["id"] = safe_id
     with file_lock:
-        if firestore_db is not None:
-            try:
-                firestore_db.collection(collection_name).document(doc_id).set(record)
-                return
-            except Exception as e:
-                print(f"Warning: Firestore save {collection_name}/{doc_id} failed, using /tmp fallback: {e}")
+        db_client = _get_active_firestore_db()
+        if db_client is not None:
+            last_err = None
+            for attempt in range(2):
+                try:
+                    client = db_client if attempt == 0 else _get_active_firestore_db(force_refresh=True)
+                    client.collection(collection_name).document(safe_id).set(payload)
+                    return payload
+                except Exception as e:
+                    last_err = e
+                    print(f"Warning: Firestore save {collection_name}/{safe_id} attempt {attempt + 1} failed: {e}")
+            raise RuntimeError(f"Failed to save {collection_name}/{safe_id} to Cloud Firestore: {last_err}")
+
         records = _read_erp_tmp_json(tmp_filepath, [])
         if collection_name == "erp_users":
             key_field = "username"
@@ -1982,29 +2036,51 @@ def _save_erp_doc(collection_name, tmp_filepath, doc_id, record):
         else:
             key_field = "id"
         idx = next(
-            (i for i, item in enumerate(records) if item.get("id") == doc_id or item.get(key_field) == doc_id),
+            (
+                i for i, item in enumerate(records)
+                if item.get("id") == safe_id
+                or item.get("id") == doc_id
+                or item.get(key_field) == doc_id
+            ),
             None,
         )
         if idx is not None:
-            records[idx] = record
+            records[idx] = payload
         else:
-            records.append(record)
+            records.append(payload)
         _write_erp_tmp_json(tmp_filepath, records)
+        return payload
 
 
 def _delete_erp_doc(collection_name, tmp_filepath, doc_id):
+    safe_id = _safe_erp_doc_id(doc_id)
     with file_lock:
-        if firestore_db is not None:
-            try:
-                doc_ref = firestore_db.collection(collection_name).document(doc_id)
-                if not doc_ref.get().exists:
-                    return False
-                doc_ref.delete()
-                return True
-            except Exception as e:
-                print(f"Warning: Firestore delete {collection_name}/{doc_id} failed, using /tmp fallback: {e}")
+        db_client = _get_active_firestore_db()
+        if db_client is not None:
+            last_err = None
+            for attempt in range(2):
+                try:
+                    client = db_client if attempt == 0 else _get_active_firestore_db(force_refresh=True)
+                    col_ref = client.collection(collection_name)
+                    deleted = False
+                    for candidate_id in (safe_id, str(doc_id or "").strip()):
+                        if not candidate_id or "/" in candidate_id:
+                            continue
+                        doc_ref = col_ref.document(candidate_id)
+                        if doc_ref.get().exists:
+                            doc_ref.delete()
+                            deleted = True
+                    return deleted
+                except Exception as e:
+                    last_err = e
+                    print(f"Warning: Firestore delete {collection_name}/{safe_id} attempt {attempt + 1} failed: {e}")
+            raise RuntimeError(f"Failed to delete {collection_name}/{safe_id} from Cloud Firestore: {last_err}")
+
         records = _read_erp_tmp_json(tmp_filepath, [])
-        remaining = [r for r in records if r.get("id") != doc_id and r.get("admissionNo") != doc_id]
+        remaining = [
+            r for r in records
+            if r.get("id") not in (safe_id, doc_id) and r.get("admissionNo") != doc_id
+        ]
         if len(remaining) < len(records):
             _write_erp_tmp_json(tmp_filepath, remaining)
             return True
@@ -2014,63 +2090,48 @@ def _delete_erp_doc(collection_name, tmp_filepath, doc_id):
 def _batch_save_erp_docs(collection_name, tmp_filepath, records_by_id):
     if not records_by_id:
         return
+    normalized_map = {}
+    for doc_id, rec in records_by_id.items():
+        safe_id = _safe_erp_doc_id(doc_id)
+        item = dict(rec)
+        item["id"] = safe_id
+        normalized_map[safe_id] = item
+
     with file_lock:
-        if firestore_db is not None:
-            try:
-                col_ref = firestore_db.collection(collection_name)
-                items = list(records_by_id.items())
-                for i in range(0, len(items), 400):
-                    batch = firestore_db.batch()
-                    for doc_id, rec in items[i : i + 400]:
-                        batch.set(col_ref.document(doc_id), rec)
-                    batch.commit()
-                return
-            except Exception as e:
-                print(f"Warning: Firestore batch save {collection_name} failed, using /tmp fallback: {e}")
+        db_client = _get_active_firestore_db()
+        if db_client is not None:
+            last_err = None
+            for attempt in range(2):
+                try:
+                    client = db_client if attempt == 0 else _get_active_firestore_db(force_refresh=True)
+                    col_ref = client.collection(collection_name)
+                    items = list(normalized_map.items())
+                    for i in range(0, len(items), 400):
+                        batch = client.batch()
+                        for safe_id, rec in items[i : i + 400]:
+                            batch.set(col_ref.document(safe_id), rec)
+                        batch.commit()
+                    return
+                except Exception as e:
+                    last_err = e
+                    print(f"Warning: Firestore batch save {collection_name} attempt {attempt + 1} failed: {e}")
+            raise RuntimeError(f"Failed to batch save {collection_name} to Cloud Firestore: {last_err}")
+
         existing = _read_erp_tmp_json(tmp_filepath, [])
-        merged = {str(item.get("admissionNo") or item.get("username") or item.get("id")): item for item in existing}
-        merged.update(records_by_id)
+        merged = {
+            _safe_erp_doc_id(item.get("id") or item.get("admissionNo") or item.get("username")): item
+            for item in existing
+        }
+        merged.update(normalized_map)
         _write_erp_tmp_json(tmp_filepath, list(merged.values()))
 
 
 _erp_seeded_done = False
-_DUMMY_ERP_STUDENT_IDS = {f"VBHS-26{i:02d}" for i in range(1, 17)}
 
 
 def _ensure_erp_seeded():
     global _erp_seeded_done
-    if _erp_seeded_done:
-        return
-    with file_lock:
-        if _erp_seeded_done:
-            return
-        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-
-        if firestore_db is not None:
-            try:
-                cleanup_ref = firestore_db.collection("school_config").document("erp_cleanup_v2")
-                cleanup_snap = cleanup_ref.get()
-                if not cleanup_snap.exists:
-                    for dummy_id in _DUMMY_ERP_STUDENT_IDS:
-                        doc_ref = firestore_db.collection("erp_students").document(dummy_id)
-                        if doc_ref.get().exists:
-                            doc_ref.delete()
-                    cleanup_ref.set({"cleaned": True, "updatedAt": now_iso})
-
-                _erp_seeded_done = True
-                return
-            except Exception as e:
-                print(f"Warning: Firestore _ensure_erp_seeded failed, checking /tmp fallback: {e}")
-
-        students = _read_erp_tmp_json(ERP_STUDENTS_TMP_FILE, [])
-        if students:
-            cleaned_students = [
-                s for s in students
-                if str(s.get("admissionNo") or "").strip().upper() not in _DUMMY_ERP_STUDENT_IDS
-            ]
-            if len(cleaned_students) != len(students):
-                _write_erp_tmp_json(ERP_STUDENTS_TMP_FILE, cleaned_students)
-        _erp_seeded_done = True
+    _erp_seeded_done = True
 
 
 def _sort_erp_students(students):
@@ -2188,7 +2249,10 @@ def erp_login():
         if not admission_no or not submitted_dob:
             return jsonify({"error": "Admission Number and Date of Birth do not match our records."}), 401
 
-        students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+        try:
+            students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
         student = next(
             (s for s in students if str(s.get("admissionNo") or "").strip().upper() == admission_no),
             None,
@@ -2270,7 +2334,10 @@ def erp_me():
         return jsonify({"error": "Unauthorized"}), 401
 
     _ensure_erp_seeded()
-    students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+    try:
+        students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
 
     if user.get("role") == "parent":
         target_adm = str(user.get("admissionNo") or "").strip().upper()
@@ -2316,13 +2383,18 @@ def erp_students_route():
         return jsonify({"error": "Unauthorized"}), 401
 
     _ensure_erp_seeded()
-    students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+    try:
+        students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+
+    storage_mode = "firestore" if _get_active_firestore_db() is not None else "tmp_fallback"
 
     if request.method == "GET":
         if user.get("role") == "parent":
             target_adm = str(user.get("admissionNo") or "").strip().upper()
             own = [s for s in students if str(s.get("admissionNo") or "").strip().upper() == target_adm]
-            return _no_store_json({"students": own})
+            return _no_store_json({"students": own, "storage": storage_mode})
 
         grade_filter = str(request.args.get("grade") or "").strip()
         section_filter = str(request.args.get("section") or "").strip().upper()
@@ -2348,14 +2420,13 @@ def erp_students_route():
                     continue
             filtered.append(stu)
 
-        return _no_store_json({"students": filtered})
+        return _no_store_json({"students": filtered, "storage": storage_mode})
 
     # POST: Create new student (principal or teacher)
     role = user.get("role")
     if role not in ("principal", "teacher"):
         return jsonify({"error": "Forbidden"}), 403
 
-    _ensure_erp_seeded()
     data = request.get_json(silent=True) or {}
     student_name = str(data.get("studentName") or "").strip()
     grade = _normalize_erp_grade(data.get("grade"))
@@ -2383,9 +2454,10 @@ def erp_students_route():
     gender = "Female" if str(data.get("gender") or "").strip().lower() == "female" else "Male"
     status = "Inactive" if str(data.get("status") or "Active").strip() == "Inactive" else "Active"
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    doc_id = _safe_student_doc_id(admission_no)
 
     new_student = {
-        "id": admission_no,
+        "id": doc_id,
         "admissionNo": admission_no,
         "rollNo": roll_no,
         "studentName": student_name,
@@ -2402,11 +2474,14 @@ def erp_students_route():
         "createdAt": now_iso,
         "updatedAt": now_iso,
     }
-    _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, admission_no, new_student)
-    return _no_store_json({"success": True, "student": new_student}, status=201)
+    try:
+        saved = _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id, new_student)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+    return _no_store_json({"ok": True, "success": True, "student": saved, "storage": storage_mode}, status=201)
 
 
-@app.route("/api/erp/students/<string:admission_no>", methods=["PUT", "DELETE"])
+@app.route("/api/erp/students/<path:admission_no>", methods=["PUT", "DELETE"])
 def erp_student_detail_route(admission_no):
     user = verify_erp_token()
     if not user:
@@ -2414,13 +2489,23 @@ def erp_student_detail_route(admission_no):
 
     _ensure_erp_seeded()
     norm_adm = str(admission_no or "").strip().upper()
-    students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    try:
+        try:
+            students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+
     existing = next(
         (s for s in students if str(s.get("admissionNo") or "").strip().upper() == norm_adm),
         None,
     )
     if not existing:
         return jsonify({"error": "Student not found"}), 404
+
+    doc_id = str(existing.get("id") or _safe_student_doc_id(existing["admissionNo"]))
+    storage_mode = "firestore" if _get_active_firestore_db() is not None else "tmp_fallback"
 
     role = user.get("role")
     if request.method == "PUT":
@@ -2442,8 +2527,12 @@ def erp_student_detail_route(admission_no):
             if not new_grade:
                 return jsonify({"error": f"Invalid grade: {data.get('grade')}"}), 400
             updated["grade"] = new_grade
+        elif updated.get("grade"):
+            updated["grade"] = _normalize_erp_grade(updated.get("grade")) or updated.get("grade")
         if "section" in data:
             updated["section"] = _normalize_erp_section(data.get("section"))
+        else:
+            updated["section"] = _normalize_erp_section(updated.get("section"))
         if "rollNo" in data:
             updated["rollNo"] = str(data.get("rollNo") or "").strip()
         if "stream" in data:
@@ -2466,6 +2555,10 @@ def erp_student_detail_route(admission_no):
             if not norm_dob:
                 return jsonify({"error": "Invalid birthDate format. Expected YYYY-MM-DD."}), 400
             updated["birthDate"] = norm_dob
+        elif updated.get("birthDate"):
+            norm_existing_dob = _normalize_dob(updated.get("birthDate"))
+            if norm_existing_dob:
+                updated["birthDate"] = norm_existing_dob
 
         if role == "teacher" and user.get("assignedGrade"):
             if updated.get("grade") != user.get("assignedGrade") or (
@@ -2473,9 +2566,13 @@ def erp_student_detail_route(admission_no):
             ):
                 return jsonify({"error": "Teachers cannot move students outside their assigned class and section."}), 403
 
+        updated["id"] = doc_id
         updated["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-        _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, updated["admissionNo"], updated)
-        return _no_store_json({"success": True, "student": updated})
+        try:
+            saved = _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id, updated)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
+        return _no_store_json({"ok": True, "success": True, "student": saved, "storage": storage_mode})
 
     # DELETE: Principal only
     if role != "principal":
@@ -2483,14 +2580,21 @@ def erp_student_detail_route(admission_no):
 
     hard_delete = str(request.args.get("hard") or "").strip().lower() == "true"
     if hard_delete:
-        _delete_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, existing["admissionNo"])
-        return _no_store_json({"success": True, "deleted": True, "admissionNo": existing["admissionNo"]})
+        try:
+            _delete_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
+        return _no_store_json({"ok": True, "success": True, "deleted": True, "admissionNo": existing["admissionNo"], "storage": storage_mode})
 
     updated = dict(existing)
+    updated["id"] = doc_id
     updated["status"] = "Active" if existing.get("status") == "Inactive" else "Inactive"
     updated["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
-    _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, updated["admissionNo"], updated)
-    return _no_store_json({"success": True, "student": updated})
+    try:
+        saved = _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id, updated)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+    return _no_store_json({"ok": True, "success": True, "student": saved, "storage": storage_mode})
 
 
 @app.route("/api/erp/students/bulk", methods=["POST"])
@@ -2509,7 +2613,10 @@ def erp_students_bulk():
     if not isinstance(rows, list) or not rows:
         return jsonify({"error": "Expected a non-empty 'students' list."}), 400
 
-    existing_list = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    try:
+        existing_list = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
     by_adm = {str(s.get("admissionNo") or "").strip().upper(): s for s in existing_list if s.get("admissionNo")}
     working_list = list(existing_list)
 
@@ -2566,8 +2673,9 @@ def erp_students_bulk():
         raw_status = str(row.get("status") or (existing.get("status") if existing else "Active") or "Active").strip()
         status = "Inactive" if raw_status == "Inactive" else "Active"
 
+        safe_adm_id = _safe_student_doc_id(adm_no)
         record = {
-            "id": adm_no,
+            "id": safe_adm_id,
             "admissionNo": adm_no,
             "rollNo": roll_no,
             "studentName": student_name,
@@ -2591,10 +2699,13 @@ def erp_students_bulk():
             imported += 1
             working_list.append(record)
         by_adm[adm_no] = record
-        to_persist[adm_no] = record
+        to_persist[safe_adm_id] = record
 
     if to_persist:
-        _batch_save_erp_docs("erp_students", ERP_STUDENTS_TMP_FILE, to_persist)
+        try:
+            _batch_save_erp_docs("erp_students", ERP_STUDENTS_TMP_FILE, to_persist)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
 
     return _no_store_json({
         "success": True,
@@ -2602,6 +2713,7 @@ def erp_students_bulk():
         "updated": updated_count,
         "skipped": skipped,
         "errors": errors,
+        "storage": "firestore" if _get_active_firestore_db() is not None else "tmp_fallback",
     })
 
 
@@ -2614,7 +2726,10 @@ def erp_sync_approved_admissions():
         return jsonify({"error": "Forbidden"}), 403
 
     admissions = load_admissions()
-    existing_list = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    try:
+        existing_list = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
     existing_adms = {str(s.get("admissionNo") or "").strip().upper() for s in existing_list}
 
     synced = 0
@@ -2704,10 +2819,72 @@ def _normalize_attendance_status(raw_status):
 
 
 def _attendance_doc_id(date_str, grade, section):
-    return f"{grade}_{section}_{date_str}".replace(" ", "_")
+    return _safe_erp_doc_id(f"{grade}_{section}_{date_str}")
 
 
-def _compute_attendance_counts(records_list):
+def _is_sunday_date(date_str):
+    try:
+        return datetime.datetime.strptime(date_str, "%Y-%m-%d").weekday() == 6
+    except ValueError:
+        return False
+
+
+def _is_holiday_doc(doc):
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("isHoliday") is True:
+        return True
+    return str(doc.get("dayType") or "working").strip().lower() == "holiday"
+
+
+def _resolve_date_day_status(all_attendance, grade, section, date_str):
+    class_doc = next(
+        (
+            d for d in all_attendance
+            if d.get("grade") == grade
+            and str(d.get("section") or "A").upper() == section
+            and d.get("date") == date_str
+        ),
+        None,
+    )
+    if class_doc is not None:
+        is_hol = _is_holiday_doc(class_doc)
+        return {
+            "doc": class_doc,
+            "alreadyMarked": True,
+            "isDefaultSunday": False,
+            "dayType": "holiday" if is_hol else "working",
+            "isHoliday": is_hol,
+            "holidayReason": str(class_doc.get("holidayReason") or ("School Holiday" if is_hol else "")),
+            "markedByName": class_doc.get("markedByName", ""),
+            "updatedAt": class_doc.get("updatedAt", ""),
+        }
+
+    if _is_sunday_date(date_str):
+        return {
+            "doc": None,
+            "alreadyMarked": False,
+            "isDefaultSunday": True,
+            "dayType": "holiday",
+            "isHoliday": True,
+            "holidayReason": "Sunday",
+            "markedByName": "",
+            "updatedAt": "",
+        }
+
+    return {
+        "doc": None,
+        "alreadyMarked": False,
+        "isDefaultSunday": False,
+        "dayType": "working",
+        "isHoliday": False,
+        "holidayReason": "",
+        "markedByName": "",
+        "updatedAt": "",
+    }
+
+
+def _compute_attendance_counts(records_list, holidays_count=0):
     working_days = len(records_list)
     present = sum(1 for st in records_list if st == "Present")
     absent = sum(1 for st in records_list if st == "Absent")
@@ -2718,6 +2895,7 @@ def _compute_attendance_counts(records_list):
         "present": present,
         "absent": absent,
         "late": late,
+        "holidays": holidays_count,
         "percentage": percentage,
     }
 
@@ -2744,7 +2922,12 @@ def erp_attendance_route():
         if not grade or not section or not date_str:
             return jsonify({"error": "Valid grade, section, and date (YYYY-MM-DD) are required."}), 400
 
-        all_students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+        try:
+            all_students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+            all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
+
         class_students = [
             s for s in all_students
             if s.get("grade") == grade
@@ -2752,17 +2935,8 @@ def erp_attendance_route():
             and s.get("status", "Active") == "Active"
         ]
 
-        all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
-        target_doc = next(
-            (
-                d for d in all_attendance
-                if d.get("grade") == grade
-                and str(d.get("section") or "A").upper() == section
-                and d.get("date") == date_str
-            ),
-            None,
-        )
-        already_marked = bool(target_doc)
+        day_info = _resolve_date_day_status(all_attendance, grade, section, date_str)
+        target_doc = day_info["doc"] if not day_info["isHoliday"] else None
         target_records = (target_doc.get("records") or {}) if target_doc else {}
 
         students_out = []
@@ -2782,22 +2956,74 @@ def erp_attendance_route():
             "grade": grade,
             "section": section,
             "date": date_str,
-            "alreadyMarked": already_marked,
-            "markedByName": (target_doc or {}).get("markedByName", ""),
-            "updatedAt": (target_doc or {}).get("updatedAt", ""),
+            "dayType": day_info["dayType"],
+            "holidayReason": day_info["holidayReason"],
+            "isDefaultSunday": day_info["isDefaultSunday"],
+            "alreadyMarked": day_info["alreadyMarked"],
+            "markedByName": day_info["markedByName"],
+            "updatedAt": day_info["updatedAt"],
             "students": students_out,
         })
 
-    # POST: Upsert daily attendance roll call
+    # POST: Upsert daily attendance roll call OR mark Holiday
     data = request.get_json(silent=True) or {}
     raw_grade = data.get("grade") or (user.get("assignedGrade") if role == "teacher" else "")
     raw_section = data.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
     grade = _normalize_erp_grade(raw_grade)
     section = _normalize_erp_section(raw_section)
     date_str = _normalize_attendance_date(data.get("date"))
+    day_type = str(data.get("dayType") or "working").strip().lower()
+    if day_type not in ("working", "holiday"):
+        return jsonify({"error": "Invalid dayType. Expected 'working' or 'holiday'."}), 400
 
     if not grade or not section or not date_str:
         return jsonify({"error": "Valid grade, section, and date (YYYY-MM-DD) are required."}), 400
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+    if day_type == "holiday":
+        holiday_reason = str(data.get("holidayReason") or "").strip() or "School Holiday"
+        apply_all = bool(data.get("applyAllClasses") or data.get("applyToAllClasses"))
+
+        target_pairs = {(grade, section)}
+        if apply_all and role == "principal":
+            try:
+                all_students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+            except RuntimeError as e:
+                return jsonify({"error": str(e)}), 500
+            for stu in all_students:
+                stu_g = _normalize_erp_grade(stu.get("grade"))
+                stu_s = _normalize_erp_section(stu.get("section"))
+                if stu_g and stu_s:
+                    target_pairs.add((stu_g, stu_s))
+
+        docs_to_save = {}
+        for g_item, s_item in target_pairs:
+            doc_id = _attendance_doc_id(date_str, g_item, s_item)
+            docs_to_save[doc_id] = {
+                "id": doc_id,
+                "grade": g_item,
+                "section": s_item,
+                "date": date_str,
+                "dayType": "holiday",
+                "holidayReason": holiday_reason,
+                "records": {},
+                "markedBy": user.get("username", ""),
+                "markedByName": user.get("name", user.get("username", "")),
+                "updatedAt": now_iso,
+            }
+
+        try:
+            _batch_save_erp_docs("erp_attendance", ERP_ATTENDANCE_TMP_FILE, docs_to_save)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
+
+        return _no_store_json({
+            "ok": True,
+            "dayType": "holiday",
+            "holidayReason": holiday_reason,
+            "classesUpdated": len(docs_to_save),
+        })
 
     raw_records = data.get("records")
     if not isinstance(raw_records, dict) or not raw_records:
@@ -2815,18 +3041,22 @@ def erp_attendance_route():
         return jsonify({"error": "At least one valid attendance record is required."}), 400
 
     doc_id = _attendance_doc_id(date_str, grade, section)
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     attendance_doc = {
         "id": doc_id,
         "grade": grade,
         "section": section,
         "date": date_str,
+        "dayType": "working",
+        "holidayReason": "",
         "records": normalized_records,
         "markedBy": user.get("username", ""),
         "markedByName": user.get("name", user.get("username", "")),
         "updatedAt": now_iso,
     }
-    _save_erp_doc("erp_attendance", ERP_ATTENDANCE_TMP_FILE, doc_id, attendance_doc)
+    try:
+        _save_erp_doc("erp_attendance", ERP_ATTENDANCE_TMP_FILE, doc_id, attendance_doc)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
 
     present_count = sum(1 for v in normalized_records.values() if v == "Present")
     absent_count = sum(1 for v in normalized_records.values() if v == "Absent")
@@ -2834,6 +3064,7 @@ def erp_attendance_route():
 
     return _no_store_json({
         "ok": True,
+        "dayType": "working",
         "summary": {
             "total": len(normalized_records),
             "present": present_count,
@@ -2871,7 +3102,12 @@ def erp_attendance_summary_route():
         if not month_str:
             return jsonify({"error": "Invalid month format. Expected YYYY-MM or 'all'."}), 400
 
-    all_students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+    try:
+        all_students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+        all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+
     class_students = [
         s for s in all_students
         if s.get("grade") == grade
@@ -2879,23 +3115,24 @@ def erp_attendance_summary_route():
         and s.get("status", "Active") == "Active"
     ]
 
-    all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
-    matching_docs = [
+    class_docs = [
         d for d in all_attendance
         if d.get("grade") == grade
         and str(d.get("section") or "A").upper() == section
         and (month_str == "all" or str(d.get("date") or "").startswith(month_str))
     ]
+    working_docs = [doc for doc in class_docs if not _is_holiday_doc(doc)]
+    holiday_docs = [doc for doc in class_docs if _is_holiday_doc(doc)]
 
     students_summary = []
     for stu in class_students:
         adm_no = str(stu.get("admissionNo") or "").strip().upper()
         statuses = []
-        for doc in matching_docs:
+        for doc in working_docs:
             st = _normalize_attendance_status((doc.get("records") or {}).get(adm_no))
             if st:
                 statuses.append(st)
-        stats = _compute_attendance_counts(statuses)
+        stats = _compute_attendance_counts(statuses, holidays_count=len(holiday_docs))
         students_summary.append({
             "admissionNo": adm_no,
             "rollNo": str(stu.get("rollNo") or ""),
@@ -2907,12 +3144,13 @@ def erp_attendance_summary_route():
         "grade": grade,
         "section": section,
         "month": month_str,
-        "workingDays": len(matching_docs),
+        "workingDays": len(working_docs),
+        "holidaysCount": len(holiday_docs),
         "students": students_summary,
     })
 
 
-@app.route("/api/erp/attendance/student/<string:admission_no>", methods=["GET"])
+@app.route("/api/erp/attendance/student/<path:admission_no>", methods=["GET"])
 def erp_student_attendance_route(admission_no):
     user = verify_erp_token()
     if not user:
@@ -2930,7 +3168,15 @@ def erp_student_attendance_route(admission_no):
     elif role not in ("principal", "teacher"):
         return jsonify({"error": "Forbidden"}), 403
 
-    students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    try:
+        try:
+            students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 500
+        all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+
     student = next(
         (s for s in students if str(s.get("admissionNo") or "").strip().upper() == target_adm),
         None,
@@ -2945,22 +3191,54 @@ def erp_student_attendance_route(admission_no):
     stu_grade = student.get("grade", "")
     stu_section = str(student.get("section") or "A").upper()
 
-    all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
-    all_logs = []
+    docs_by_date = {}
     for doc in all_attendance:
+        date_val = str(doc.get("date") or "").strip()
+        if not date_val:
+            continue
         recs = doc.get("records") or {}
         same_class = doc.get("grade") == stu_grade and str(doc.get("section") or "A").upper() == stu_section
-        if not (same_class or target_adm in recs):
+        if same_class or target_adm in recs:
+            docs_by_date[date_val] = doc
+
+    all_logs = []
+    working_statuses = []
+    holiday_dates = set()
+    month_working_statuses = []
+    month_holiday_dates = set()
+
+    for date_val in sorted(docs_by_date.keys(), reverse=True):
+        doc = docs_by_date[date_val]
+        if _is_holiday_doc(doc):
+            reason = str(doc.get("holidayReason") or "Holiday")
+            holiday_dates.add(date_val)
+            if date_val.startswith(month_str):
+                month_holiday_dates.add(date_val)
+            all_logs.append({"date": date_val, "status": "Holiday", "holidayReason": reason})
             continue
-        st = _normalize_attendance_status(recs.get(target_adm))
-        date_val = str(doc.get("date") or "").strip()
-        if st and date_val:
+
+        st = _normalize_attendance_status((doc.get("records") or {}).get(target_adm))
+        if st:
+            working_statuses.append(st)
+            if date_val.startswith(month_str):
+                month_working_statuses.append(st)
             all_logs.append({"date": date_val, "status": st})
 
-    all_logs.sort(key=lambda item: item["date"], reverse=True)
-    academic_stats = _compute_attendance_counts([l["status"] for l in all_logs])
-    month_logs = [l for l in all_logs if l["date"].startswith(month_str)]
-    month_stats = _compute_attendance_counts([l["status"] for l in month_logs])
+    academic_stats = _compute_attendance_counts(working_statuses, holidays_count=len(holiday_dates))
+    month_stats = _compute_attendance_counts(month_working_statuses, holidays_count=len(month_holiday_dates))
+
+    today_ist = _ist_today_str()
+    today_info = _resolve_date_day_status(all_attendance, stu_grade, stu_section, today_ist)
+    if today_info["isHoliday"]:
+        today_status = "Holiday"
+        today_holiday_reason = today_info["holidayReason"]
+    elif today_info["doc"] is not None:
+        today_st = _normalize_attendance_status((today_info["doc"].get("records") or {}).get(target_adm))
+        today_status = today_st or "Pending"
+        today_holiday_reason = ""
+    else:
+        today_status = "Pending"
+        today_holiday_reason = ""
 
     return _no_store_json({
         "academicYear": academic_stats,
@@ -2968,6 +3246,9 @@ def erp_student_attendance_route(admission_no):
             "month": month_str,
             **month_stats,
         },
+        "todayStatus": today_status,
+        "todayHolidayReason": today_holiday_reason,
+        "todayDate": today_ist,
         "recentLogs": all_logs[:30],
     })
 

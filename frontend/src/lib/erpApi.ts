@@ -148,7 +148,7 @@ export async function erpLoginStaff(username: string, password: string): Promise
 }
 
 export async function getErpMe(): Promise<{ user: ErpUser; summary: ErpSummary }> {
-  const response = await fetch(getBackendUrl("/api/erp/me"), {
+  const response = await fetch(getBackendUrl(`/api/erp/me?_t=${Date.now()}`), {
     method: "GET",
     headers: getErpAuthHeaders(),
     cache: "no-store",
@@ -180,9 +180,10 @@ export async function fetchErpStudents(filters?: {
   if (filters?.section && filters.section !== "All") params.set("section", filters.section);
   if (filters?.status && filters.status !== "All") params.set("status", filters.status);
   if (filters?.q?.trim()) params.set("q", filters.q.trim());
+  params.set("_t", String(Date.now()));
 
   const qs = params.toString();
-  const response = await fetch(getBackendUrl(`/api/erp/students${qs ? `?${qs}` : ""}`), {
+  const response = await fetch(getBackendUrl(`/api/erp/students?${qs}`), {
     method: "GET",
     headers: getErpAuthHeaders(),
     cache: "no-store",
@@ -261,6 +262,8 @@ export async function bulkImportErpStudents(
 }
 
 export type AttendanceStatus = "Present" | "Absent" | "Late";
+export type AttendanceDayType = "working" | "holiday";
+export type StudentAttendanceLogStatus = AttendanceStatus | "Holiday";
 
 export interface ClassAttendanceStudent {
   admissionNo: string;
@@ -274,6 +277,9 @@ export interface ClassAttendanceResponse {
   grade: string;
   section: string;
   date: string;
+  dayType: AttendanceDayType;
+  holidayReason: string;
+  isDefaultSunday: boolean;
   alreadyMarked: boolean;
   markedByName: string;
   updatedAt: string;
@@ -288,6 +294,7 @@ export interface ClassAttendanceSummaryStudent {
   present: number;
   absent: number;
   late: number;
+  holidays: number;
   percentage: number;
 }
 
@@ -296,6 +303,7 @@ export interface ClassAttendanceSummaryResponse {
   section: string;
   month: string;
   workingDays: number;
+  holidaysCount: number;
   students: ClassAttendanceSummaryStudent[];
 }
 
@@ -304,13 +312,21 @@ export interface AttendanceStats {
   present: number;
   absent: number;
   late: number;
+  holidays: number;
   percentage: number;
 }
 
 export interface StudentAttendanceResponse {
   academicYear: AttendanceStats;
   month: AttendanceStats & { month: string };
-  recentLogs: Array<{ date: string; status: AttendanceStatus }>;
+  todayStatus: "Holiday" | "Present" | "Absent" | "Late" | "Pending";
+  todayHolidayReason: string;
+  todayDate: string;
+  recentLogs: Array<{
+    date: string;
+    status: StudentAttendanceLogStatus;
+    holidayReason?: string;
+  }>;
 }
 
 export async function fetchClassAttendance(
@@ -318,7 +334,12 @@ export async function fetchClassAttendance(
   section: string,
   date: string
 ): Promise<ClassAttendanceResponse> {
-  const qs = new URLSearchParams({ grade, section, date });
+  const qs = new URLSearchParams({
+    grade,
+    section,
+    date,
+    _t: String(Date.now()),
+  });
   const response = await fetch(getBackendUrl(`/api/erp/attendance?${qs.toString()}`), {
     method: "GET",
     headers: getErpAuthHeaders(),
@@ -330,19 +351,25 @@ export async function fetchClassAttendance(
   return response.json();
 }
 
-export async function saveClassAttendance(
-  grade: string,
-  section: string,
-  date: string,
-  records: Record<string, AttendanceStatus>
-): Promise<{
+export async function saveClassAttendance(payload: {
+  grade: string;
+  section: string;
+  date: string;
+  dayType: AttendanceDayType;
+  holidayReason?: string;
+  applyAllClasses?: boolean;
+  records?: Record<string, AttendanceStatus>;
+}): Promise<{
   ok: boolean;
-  summary: { total: number; present: number; absent: number; late: number };
+  dayType: AttendanceDayType;
+  holidayReason?: string;
+  classesUpdated?: number;
+  summary?: { total: number; present: number; absent: number; late: number };
 }> {
   const response = await fetch(getBackendUrl("/api/erp/attendance"), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
-    body: JSON.stringify({ grade, section, date, records }),
+    body: JSON.stringify(payload),
   });
   if (!response.ok) {
     throw new Error(await parseError(response, "Failed to save daily attendance."));
@@ -355,7 +382,12 @@ export async function fetchClassAttendanceSummary(
   section: string,
   month: string
 ): Promise<ClassAttendanceSummaryResponse> {
-  const qs = new URLSearchParams({ grade, section, month });
+  const qs = new URLSearchParams({
+    grade,
+    section,
+    month,
+    _t: String(Date.now()),
+  });
   const response = await fetch(
     getBackendUrl(`/api/erp/attendance/summary?${qs.toString()}`),
     {
@@ -374,12 +406,11 @@ export async function fetchStudentAttendance(
   admissionNo: string,
   month?: string
 ): Promise<StudentAttendanceResponse> {
-  const qs = new URLSearchParams();
+  const qs = new URLSearchParams({ _t: String(Date.now()) });
   if (month) qs.set("month", month);
-  const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const response = await fetch(
     getBackendUrl(
-      `/api/erp/attendance/student/${encodeURIComponent(admissionNo)}${suffix}`
+      `/api/erp/attendance/student/${encodeURIComponent(admissionNo)}?${qs.toString()}`
     ),
     {
       method: "GET",

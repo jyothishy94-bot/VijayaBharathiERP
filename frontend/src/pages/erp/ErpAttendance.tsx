@@ -3,11 +3,13 @@ import { useLocation } from "wouter";
 import {
   AlertCircle,
   BarChart3,
+  Briefcase,
   CalendarCheck,
   CheckCheck,
   CheckCircle2,
   Loader2,
   Save,
+  Sun,
   UserPlus,
   Users,
   XCircle,
@@ -15,6 +17,7 @@ import {
 import { ErpLayout } from "@/components/ErpLayout";
 import { useToast } from "@/hooks/use-toast";
 import {
+  AttendanceDayType,
   AttendanceStatus,
   ClassAttendanceResponse,
   ClassAttendanceSummaryResponse,
@@ -28,6 +31,12 @@ import {
 import { VALID_CLASSES } from "@/lib/firebase";
 
 const SECTIONS = ["A", "B", "C", "D"] as const;
+const HOLIDAY_PRESETS = [
+  "Sunday",
+  "Festival Holiday",
+  "Public Holiday",
+  "Rain Holiday",
+] as const;
 
 const getTodayIso = () => new Date().toLocaleDateString("en-CA");
 const getCurrentMonthIso = () => getTodayIso().slice(0, 7);
@@ -59,6 +68,11 @@ export default function ErpAttendance() {
   const [attendanceData, setAttendanceData] = useState<ClassAttendanceResponse | null>(
     null
   );
+  const [dayType, setDayType] = useState<AttendanceDayType>("working");
+  const [holidayReason, setHolidayReason] = useState<string>("");
+  const [applyAllClasses, setApplyAllClasses] = useState<boolean>(
+    user?.role === "principal"
+  );
   const [draftRecords, setDraftRecords] = useState<Record<string, AttendanceStatus>>({});
   const [isLoadingDaily, setIsLoadingDaily] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -88,6 +102,8 @@ export default function ErpAttendance() {
     try {
       const res = await fetchClassAttendance(grade, section, date);
       setAttendanceData(res);
+      setDayType(res.dayType || "working");
+      setHolidayReason(res.holidayReason || "");
       const initial: Record<string, AttendanceStatus> = {};
       res.students.forEach((stu) => {
         initial[stu.admissionNo] = stu.status || "Present";
@@ -156,15 +172,49 @@ export default function ErpAttendance() {
     setDraftRecords(next);
   };
 
+  const handleSaveHoliday = async () => {
+    setIsSaving(true);
+    setErrorMsg("");
+    try {
+      const reason = holidayReason.trim() || "School Holiday";
+      const res = await saveClassAttendance({
+        grade,
+        section,
+        date,
+        dayType: "holiday",
+        holidayReason: reason,
+        applyAllClasses: user.role === "principal" ? applyAllClasses : false,
+      });
+      toast({
+        title: "Holiday Saved",
+        description:
+          res.classesUpdated && res.classesUpdated > 1
+            ? `${date} marked as Holiday (${reason}) across ${res.classesUpdated} class/section rosters.`
+            : `${grade} – Section ${section} (${date}) marked as Holiday: ${reason}.`,
+      });
+      await loadDailyAttendance();
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to save holiday.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleSaveAttendance = async () => {
     if (students.length === 0) return;
     setIsSaving(true);
     setErrorMsg("");
     try {
-      const res = await saveClassAttendance(grade, section, date, draftRecords);
+      const res = await saveClassAttendance({
+        grade,
+        section,
+        date,
+        dayType: "working",
+        records: draftRecords,
+      });
       toast({
         title: "Attendance Saved",
-        description: `${grade} – Section ${section} (${date}): ${res.summary.present} Present, ${res.summary.absent} Absent, ${res.summary.late} Late.`,
+        description: `${grade} – Section ${section} (${date}): ${res.summary?.present ?? 0} Present, ${res.summary?.absent ?? 0} Absent, ${res.summary?.late ?? 0} Late.`,
       });
       await loadDailyAttendance();
     } catch (err: any) {
@@ -259,13 +309,21 @@ export default function ErpAttendance() {
             <span
               className={`px-3 py-2 rounded-xl text-[11px] font-bold border ${
                 attendanceData?.alreadyMarked
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                  : "bg-amber-50 border-amber-200 text-amber-700"
+                  ? attendanceData.dayType === "holiday"
+                    ? "bg-amber-50 border-amber-200 text-amber-800"
+                    : "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : attendanceData?.isDefaultSunday
+                    ? "bg-amber-50 border-amber-200 text-amber-800"
+                    : "bg-slate-50 border-slate-200 text-slate-700"
               }`}
             >
               {attendanceData?.alreadyMarked
-                ? `Saved${attendanceData.markedByName ? ` (by ${attendanceData.markedByName})` : ""}`
-                : "New Roll Call"}
+                ? `${attendanceData.dayType === "holiday" ? "Saved Holiday" : "Saved"}${
+                    attendanceData.markedByName ? ` (by ${attendanceData.markedByName})` : ""
+                  }`
+                : attendanceData?.isDefaultSunday
+                  ? "Sunday (Default Holiday)"
+                  : "New Roll Call"}
             </span>
           </div>
         ) : (
@@ -306,167 +364,358 @@ export default function ErpAttendance() {
       )}
 
       {activeTab === "mark" ? (
-        <>
-          {/* Live Counter Strip */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm grid grid-cols-4 gap-2 text-center">
-            <div>
-              <p className="text-base font-bold text-slate-900">{liveCounts.total}</p>
-              <p className="text-[10px] font-semibold text-slate-500 uppercase">Total</p>
-            </div>
-            <div className="border-l border-slate-200">
-              <p className="text-base font-bold text-emerald-700">{liveCounts.present}</p>
-              <p className="text-[10px] font-semibold text-emerald-700 uppercase">
-                Present
-              </p>
-            </div>
-            <div className="border-l border-slate-200">
-              <p className="text-base font-bold text-rose-600">{liveCounts.absent}</p>
-              <p className="text-[10px] font-semibold text-rose-600 uppercase">
-                Absent
-              </p>
-            </div>
-            <div className="border-l border-slate-200">
-              <p className="text-base font-bold text-amber-600">{liveCounts.late}</p>
-              <p className="text-[10px] font-semibold text-amber-600 uppercase">Late</p>
-            </div>
+        isLoadingDaily ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
+            <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
+            <span className="text-xs font-medium">Loading date status &amp; roster...</span>
           </div>
-
-          {isLoadingDaily ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
-              <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
-              <span className="text-xs font-medium">Loading class roster...</span>
-            </div>
-          ) : students.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
-              <Users className="w-10 h-10 text-slate-300 mx-auto" />
-              <div>
-                <p className="text-sm font-bold text-slate-900">
-                  No Students in {grade} – Section {section}
-                </p>
-                <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-                  Add real students in the Student Directory first to start taking daily attendance.
-                </p>
+        ) : (
+          <>
+            {/* Step 1: Day Status Gate (Working Day vs Holiday) */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif font-bold text-sm text-slate-900">
+                  Step 1: Day Status for {date}
+                </h3>
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  Working or Holiday
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setLocation("/students")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#244B3C] text-white text-xs font-bold shadow-sm"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Open Student Directory</span>
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2.5 pb-20">
-              {/* Quick Bulk Buttons */}
+
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => handleMarkAll("Present")}
-                  className="py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5"
+                  onClick={() => setDayType("working")}
+                  className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 ${
+                    dayType === "working"
+                      ? "bg-[#F0FDF4] border-[#244B3C] shadow-sm"
+                      : "bg-slate-50 border-slate-200 opacity-80"
+                  }`}
                 >
-                  <CheckCheck className="w-4 h-4" />
-                  <span>All Present</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleMarkAll("Absent")}
-                  className="py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5"
-                >
-                  <XCircle className="w-4 h-4" />
-                  <span>All Absent</span>
-                </button>
-              </div>
-
-              {/* Roll Call Student Cards */}
-              {students.map((stu) => {
-                const current = draftRecords[stu.admissionNo] || "Present";
-                return (
                   <div
-                    key={stu.admissionNo}
-                    className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3"
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                      dayType === "working"
+                        ? "bg-[#244B3C] text-white"
+                        : "bg-slate-200 text-slate-600"
+                    }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-amber-200 text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
-                          #{stu.rollNo || "—"}
-                        </span>
-                        <p className="font-bold text-sm text-slate-900 truncate">
-                          {stu.studentName}
-                        </p>
-                      </div>
-                      <p className="text-[11px] font-mono text-slate-500 mt-1">
-                        {stu.admissionNo}
-                      </p>
-                    </div>
-
-                    {/* 3 Large Status Pills: P / A / L */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setStudentStatus(stu.admissionNo, "Present")}
-                        className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
-                          current === "Present"
-                            ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
-                            : "bg-slate-50 border-slate-200 text-slate-500"
-                        }`}
-                        aria-label={`Mark ${stu.studentName} Present`}
-                      >
-                        P
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStudentStatus(stu.admissionNo, "Absent")}
-                        className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
-                          current === "Absent"
-                            ? "bg-rose-600 border-rose-600 text-white shadow-sm"
-                            : "bg-slate-50 border-slate-200 text-slate-500"
-                        }`}
-                        aria-label={`Mark ${stu.studentName} Absent`}
-                      >
-                        A
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStudentStatus(stu.admissionNo, "Late")}
-                        className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
-                          current === "Late"
-                            ? "bg-amber-500 border-amber-500 text-white shadow-sm"
-                            : "bg-slate-50 border-slate-200 text-slate-500"
-                        }`}
-                        aria-label={`Mark ${stu.studentName} Late`}
-                      >
-                        L
-                      </button>
-                    </div>
+                    <Briefcase className="w-4 h-4" />
                   </div>
-                );
-              })}
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs text-slate-900">Working Day</p>
+                    <p className="text-[10px] text-slate-600 leading-tight mt-0.5">
+                      Regular School Day — Mark Attendance
+                    </p>
+                  </div>
+                </button>
 
-              {/* Sticky Bottom Save Attendance Button */}
-              <div className="sticky bottom-12 z-20 pt-2">
                 <button
                   type="button"
-                  disabled={isSaving}
-                  onClick={handleSaveAttendance}
-                  className="w-full py-3.5 rounded-2xl bg-[#244B3C] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg disabled:opacity-60"
+                  onClick={() => {
+                    setDayType("holiday");
+                    if (!holidayReason.trim()) {
+                      setHolidayReason(
+                        attendanceData?.isDefaultSunday ? "Sunday" : "School Holiday"
+                      );
+                    }
+                  }}
+                  className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 ${
+                    dayType === "holiday"
+                      ? "bg-[#FFFBEB] border-[#F59E0B] shadow-sm"
+                      : "bg-slate-50 border-slate-200 opacity-80"
+                  }`}
                 >
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Saving Attendance...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-4 h-4" />
-                      <span>Save Attendance</span>
-                    </>
-                  )}
+                  <div
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                      dayType === "holiday"
+                        ? "bg-[#F59E0B] text-white"
+                        : "bg-slate-200 text-slate-600"
+                    }`}
+                  >
+                    <Sun className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs text-slate-900">Holiday</p>
+                    <p className="text-[10px] text-slate-600 leading-tight mt-0.5">
+                      Holiday — No Classes
+                    </p>
+                  </div>
                 </button>
               </div>
             </div>
-          )}
-        </>
+
+            {dayType === "holiday" ? (
+              /* Branch A: Dedicated Holiday Dashboard Card (No Roll-Call List) */
+              <div className="bg-[#FFFBEB] border-2 border-[#F59E0B]/70 rounded-2xl p-5 shadow-sm space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-11 h-11 rounded-full bg-[#F59E0B] text-white flex items-center justify-center shrink-0 shadow-sm">
+                      <Sun className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white border border-amber-300 text-amber-800">
+                        {attendanceData?.alreadyMarked && attendanceData.dayType === "holiday"
+                          ? "Saved Holiday"
+                          : attendanceData?.isDefaultSunday
+                            ? "Sunday Holiday"
+                            : "Holiday Mode"}
+                      </span>
+                      <h3 className="font-serif font-bold text-base text-slate-900 mt-1">
+                        Holiday Selected for {date}
+                      </h3>
+                      <p className="text-xs text-slate-700 mt-0.5 leading-relaxed">
+                        Holidays are excluded from working days so attendance percentages remain accurate for students and staff.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Preset Chips */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold text-slate-700">Quick Reason Presets</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {HOLIDAY_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setHolidayReason(preset)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                          holidayReason.trim() === preset
+                            ? "bg-[#F59E0B] border-[#F59E0B] text-white"
+                            : "bg-white border-amber-200 text-slate-700"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Editable Holiday Reason */}
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Holiday Reason
+                  </label>
+                  <input
+                    type="text"
+                    value={holidayReason}
+                    onChange={(e) => setHolidayReason(e.target.value)}
+                    placeholder="e.g. Sunday, Festival Holiday, Public Holiday"
+                    className="w-full px-3.5 py-2.5 bg-white border border-amber-300 focus:border-[#244B3C] rounded-xl text-sm text-slate-900 outline-none"
+                  />
+                </div>
+
+                {/* Principal: Apply to all classes & sections */}
+                {user.role === "principal" && (
+                  <label className="flex items-center gap-2.5 bg-white/80 border border-amber-200 rounded-xl p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={applyAllClasses}
+                      onChange={(e) => setApplyAllClasses(e.target.checked)}
+                      className="rounded border-amber-400 text-[#244B3C] focus:ring-[#244B3C]"
+                    />
+                    <span className="text-xs font-semibold text-slate-800">
+                      Apply this holiday to all classes &amp; sections
+                    </span>
+                  </label>
+                )}
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={handleSaveHoliday}
+                    className="w-full py-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
+                  >
+                    {isSaving ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Saving Holiday...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-4 h-4" />
+                        <span>Save Holiday</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDayType("working")}
+                    className="w-full py-2 text-xs font-bold text-[#244B3C] hover:underline"
+                  >
+                    Switch to Working Day instead
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* Branch B: Working Day Roll Call */
+              <>
+                {/* Live Counter Strip */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm grid grid-cols-4 gap-2 text-center">
+                  <div>
+                    <p className="text-base font-bold text-slate-900">{liveCounts.total}</p>
+                    <p className="text-[10px] font-semibold text-slate-500 uppercase">
+                      Total
+                    </p>
+                  </div>
+                  <div className="border-l border-slate-200">
+                    <p className="text-base font-bold text-emerald-700">
+                      {liveCounts.present}
+                    </p>
+                    <p className="text-[10px] font-semibold text-emerald-700 uppercase">
+                      Present
+                    </p>
+                  </div>
+                  <div className="border-l border-slate-200">
+                    <p className="text-base font-bold text-rose-600">{liveCounts.absent}</p>
+                    <p className="text-[10px] font-semibold text-rose-600 uppercase">
+                      Absent
+                    </p>
+                  </div>
+                  <div className="border-l border-slate-200">
+                    <p className="text-base font-bold text-amber-600">{liveCounts.late}</p>
+                    <p className="text-[10px] font-semibold text-amber-600 uppercase">
+                      Late
+                    </p>
+                  </div>
+                </div>
+
+                {students.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+                    <Users className="w-10 h-10 text-slate-300 mx-auto" />
+                    <div>
+                      <p className="text-sm font-bold text-slate-900">
+                        No Students in {grade} – Section {section}
+                      </p>
+                      <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
+                        Add real students in the Student Directory first to start taking daily attendance.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLocation("/students")}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#244B3C] text-white text-xs font-bold shadow-sm"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      <span>Open Student Directory</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5 pb-20">
+                    {/* Quick Bulk Buttons */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleMarkAll("Present")}
+                        className="py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5"
+                      >
+                        <CheckCheck className="w-4 h-4" />
+                        <span>All Present</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMarkAll("Absent")}
+                        className="py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5"
+                      >
+                        <XCircle className="w-4 h-4" />
+                        <span>All Absent</span>
+                      </button>
+                    </div>
+
+                    {/* Roll Call Student Cards */}
+                    {students.map((stu) => {
+                      const current = draftRecords[stu.admissionNo] || "Present";
+                      return (
+                        <div
+                          key={stu.admissionNo}
+                          className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-amber-200 text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
+                                #{stu.rollNo || "—"}
+                              </span>
+                              <p className="font-bold text-sm text-slate-900 truncate">
+                                {stu.studentName}
+                              </p>
+                            </div>
+                            <p className="text-[11px] font-mono text-slate-500 mt-1">
+                              {stu.admissionNo}
+                            </p>
+                          </div>
+
+                          {/* 3 Large Status Pills: P / A / L */}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setStudentStatus(stu.admissionNo, "Present")}
+                              className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
+                                current === "Present"
+                                  ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
+                                  : "bg-slate-50 border-slate-200 text-slate-500"
+                              }`}
+                              aria-label={`Mark ${stu.studentName} Present`}
+                            >
+                              P
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setStudentStatus(stu.admissionNo, "Absent")}
+                              className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
+                                current === "Absent"
+                                  ? "bg-rose-600 border-rose-600 text-white shadow-sm"
+                                  : "bg-slate-50 border-slate-200 text-slate-500"
+                              }`}
+                              aria-label={`Mark ${stu.studentName} Absent`}
+                            >
+                              A
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setStudentStatus(stu.admissionNo, "Late")}
+                              className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
+                                current === "Late"
+                                  ? "bg-amber-500 border-amber-500 text-white shadow-sm"
+                                  : "bg-slate-50 border-slate-200 text-slate-500"
+                              }`}
+                              aria-label={`Mark ${stu.studentName} Late`}
+                            >
+                              L
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Sticky Bottom Save Attendance Button */}
+                    <div className="sticky bottom-12 z-20 pt-2">
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={handleSaveAttendance}
+                        className="w-full py-3.5 rounded-2xl bg-[#244B3C] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg disabled:opacity-60"
+                      >
+                        {isSaving ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Saving Attendance...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Save className="w-4 h-4" />
+                            <span>Save Attendance</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )
       ) : /* Tab 2: Monthly Report (%) */ isLoadingReport ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
           <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
@@ -486,15 +735,23 @@ export default function ErpAttendance() {
         </div>
       ) : (
         <div className="space-y-3 pb-4">
-          <div className="bg-[#FDF6EC] border border-amber-200/80 rounded-2xl px-4 py-3 flex items-center justify-between text-xs">
-            <span className="font-bold text-[#244B3C]">
+          <div className="bg-[#FDF6EC] border border-amber-200/80 rounded-2xl px-4 py-3 space-y-2">
+            <p className="text-xs font-bold text-[#244B3C]">
               {reportData.grade} – Section {reportData.section} (
               {reportData.month === "all" ? "All Time" : reportData.month})
-            </span>
-            <span className="font-bold text-slate-800 flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#244B3C]" />
-              {reportData.workingDays} Working Day{reportData.workingDays === 1 ? "" : "s"}
-            </span>
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                {reportData.workingDays} Working Day
+                {reportData.workingDays === 1 ? "" : "s"}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-white border border-amber-200 text-amber-800 text-[11px] font-bold inline-flex items-center gap-1">
+                <Sun className="w-3.5 h-3.5 text-amber-500" />
+                {reportData.holidaysCount} Holiday
+                {reportData.holidaysCount === 1 ? "" : "s"} Excluded
+              </span>
+            </div>
           </div>
 
           {reportData.students.map((stu) => (

@@ -13,9 +13,11 @@ import {
   AlertCircle,
   Loader2,
   Users,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErpLayout } from "@/components/ErpLayout";
+import { useToast } from "@/hooks/use-toast";
 import {
   BulkImportResult,
   ErpStudent,
@@ -126,6 +128,7 @@ const EMPTY_FORM: Partial<ErpStudent> = {
 
 export default function ErpStudents() {
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   const [user] = useState<ErpUser | null>(() => getStoredErpUser());
 
   const [students, setStudents] = useState<ErpStudent[]>([]);
@@ -167,18 +170,30 @@ export default function ErpStudents() {
     }
   }, [user, setLocation]);
 
-  const loadStudents = async () => {
+  const loadStudents = async (override?: {
+    grade?: string;
+    section?: string;
+    q?: string;
+  }) => {
     setIsLoading(true);
     setErrorMsg("");
     try {
       const effectiveGrade =
-        myClassOnly && user?.assignedGrade ? user.assignedGrade : gradeFilter;
+        override?.grade !== undefined
+          ? override.grade
+          : myClassOnly && user?.assignedGrade
+            ? user.assignedGrade
+            : gradeFilter;
       const effectiveSection =
-        myClassOnly && user?.assignedSection ? user.assignedSection : sectionFilter;
+        override?.section !== undefined
+          ? override.section
+          : myClassOnly && user?.assignedSection
+            ? user.assignedSection
+            : sectionFilter;
       const list = await fetchErpStudents({
         grade: effectiveGrade,
         section: effectiveSection,
-        q: searchQ,
+        q: override?.q !== undefined ? override.q : searchQ,
       });
       setStudents(list);
     } catch (err: any) {
@@ -191,6 +206,16 @@ export default function ErpStudents() {
   useEffect(() => {
     if (!user || user.role === "parent") return;
     loadStudents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gradeFilter, sectionFilter, myClassOnly, searchQ]);
+
+  useEffect(() => {
+    if (!user || user.role === "parent") return;
+    const onFocus = () => {
+      loadStudents();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gradeFilter, sectionFilter, myClassOnly, searchQ]);
 
@@ -225,15 +250,52 @@ export default function ErpStudents() {
     }
     setSavingStudent(true);
     try {
-      if (editingAdmNo) {
-        await updateErpStudent(editingAdmNo, formData);
-      } else {
-        await createErpStudent(formData);
+      const saved = editingAdmNo
+        ? await updateErpStudent(editingAdmNo, formData)
+        : await createErpStudent(formData);
+
+      const currentGrade =
+        myClassOnly && user.assignedGrade ? user.assignedGrade : gradeFilter;
+      const currentSection =
+        myClassOnly && user.assignedSection ? user.assignedSection : sectionFilter;
+
+      let nextGrade = currentGrade;
+      let nextSection = currentSection;
+      let nextSearch = searchQ;
+
+      if (currentGrade !== "All" && saved.grade !== currentGrade) {
+        nextGrade = saved.grade;
+        setGradeFilter(saved.grade);
+        if (myClassOnly) setMyClassOnly(false);
       }
+      if (currentSection !== "All" && saved.section !== currentSection) {
+        nextSection = saved.section;
+        setSectionFilter(saved.section);
+        if (myClassOnly) setMyClassOnly(false);
+      }
+      if (searchQ.trim()) {
+        nextSearch = "";
+        setSearchQ("");
+      }
+
       setShowStudentModal(false);
-      await loadStudents();
+      await loadStudents({
+        grade: nextGrade,
+        section: nextSection,
+        q: nextSearch,
+      });
+      toast({
+        title: "Student profile saved to Firebase",
+        description: `${saved.studentName} (${saved.admissionNo}) — ${saved.grade} Sec ${saved.section}`,
+      });
     } catch (err: any) {
-      setModalError(err.message || "Failed to save student.");
+      const msg = err.message || "Failed to save student.";
+      setModalError(msg);
+      toast({
+        title: "Save Failed",
+        description: msg,
+        variant: "destructive",
+      });
     } finally {
       setSavingStudent(false);
     }
@@ -296,6 +358,12 @@ export default function ErpStudents() {
       const result = await bulkImportErpStudents(csvRows);
       setCsvResult(result);
       await loadStudents();
+      if (result.imported + result.updated > 0) {
+        toast({
+          title: "Student profile saved to Firebase",
+          description: `Imported ${result.imported}, updated ${result.updated} student record(s).`,
+        });
+      }
     } catch (err: any) {
       setCsvError(err.message || "Bulk CSV import failed.");
     } finally {
@@ -314,6 +382,18 @@ export default function ErpStudents() {
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => loadStudents()}
+              disabled={isLoading}
+              className="border-slate-200 bg-white text-slate-700 rounded-xl px-2.5"
+              aria-label="Refresh students"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+            </Button>
+
             <Button
               type="button"
               variant="outline"
@@ -701,7 +781,16 @@ export default function ErpStudents() {
                   disabled={savingStudent}
                   className="bg-[#244B3C] text-white rounded-xl font-semibold"
                 >
-                  {savingStudent ? "Saving..." : editingAdmNo ? "Save Changes" : "Create Student"}
+                  {savingStudent ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin mr-1.5" />
+                      Saving...
+                    </>
+                  ) : editingAdmNo ? (
+                    "Save Changes"
+                  ) : (
+                    "Create Student"
+                  )}
                 </Button>
               </div>
             </form>

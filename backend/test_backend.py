@@ -273,7 +273,7 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(parent_data["user"]["role"], "parent")
             parent_token = parent_data["token"]
 
-            # 6. Phase 2 Daily Attendance: starts at 0, teacher marks roll call, summary & student view update
+            # 6. Phase 2 Daily Attendance: starts at 0, Sunday & Holiday detection, roll call & holiday exclusion
             empty_stu_att = self.app.get(
                 "/api/erp/attendance/student/VBHS-9001?month=2026-12",
                 headers={"X-ERP-Token": parent_token},
@@ -287,14 +287,28 @@ class TestBackend(unittest.TestCase):
             )
             self.assertEqual(forbidden_stu_att.status_code, 403)
 
-            roll_get = self.app.get(
+            # Sunday 2026-12-13 defaults to Holiday
+            sun_get = self.app.get(
                 "/api/erp/attendance?grade=Class%206&section=B&date=2026-12-13",
                 headers={"X-ERP-Token": teacher_token},
             )
-            self.assertEqual(roll_get.status_code, 200)
-            roll_data = json.loads(roll_get.data)
-            self.assertFalse(roll_data["alreadyMarked"])
-            self.assertEqual(roll_data["students"][0]["status"], "Present")
+            self.assertEqual(sun_get.status_code, 200)
+            sun_data = json.loads(sun_get.data)
+            self.assertEqual(sun_data["dayType"], "holiday")
+            self.assertTrue(sun_data["isDefaultSunday"])
+            self.assertEqual(sun_data["holidayReason"], "Sunday")
+
+            # Weekday 2026-12-14 defaults to Working Day
+            mon_get = self.app.get(
+                "/api/erp/attendance?grade=Class%206&section=B&date=2026-12-14",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertEqual(mon_get.status_code, 200)
+            mon_data = json.loads(mon_get.data)
+            self.assertEqual(mon_data["dayType"], "working")
+            self.assertFalse(mon_data["isDefaultSunday"])
+            self.assertFalse(mon_data["alreadyMarked"])
+            self.assertEqual(mon_data["students"][0]["status"], "Present")
 
             roll_save_1 = self.app.post(
                 "/api/erp/attendance",
@@ -302,6 +316,7 @@ class TestBackend(unittest.TestCase):
                     "grade": "Class 6",
                     "section": "B",
                     "date": "2026-12-12",
+                    "dayType": "working",
                     "records": {"VBHS-9001": "Present"},
                 }),
                 headers={"X-ERP-Token": teacher_token},
@@ -315,13 +330,31 @@ class TestBackend(unittest.TestCase):
                 data=json.dumps({
                     "grade": "Class 6",
                     "section": "B",
-                    "date": "2026-12-13",
+                    "date": "2026-12-14",
+                    "dayType": "working",
                     "records": {"VBHS-9001": "Absent"},
                 }),
                 headers={"X-ERP-Token": teacher_token},
                 content_type="application/json",
             )
             self.assertEqual(roll_save_2.status_code, 200)
+
+            # Principal marks 2026-12-15 as Holiday across all classes
+            hol_save = self.app.post(
+                "/api/erp/attendance",
+                data=json.dumps({
+                    "grade": "Class 6",
+                    "section": "B",
+                    "date": "2026-12-15",
+                    "dayType": "holiday",
+                    "holidayReason": "Festival Holiday",
+                    "applyAllClasses": True,
+                }),
+                headers={"X-ERP-Token": staff_token},
+                content_type="application/json",
+            )
+            self.assertEqual(hol_save.status_code, 200)
+            self.assertEqual(json.loads(hol_save.data)["dayType"], "holiday")
 
             summary_res = self.app.get(
                 "/api/erp/attendance/summary?grade=Class%206&section=B&month=2026-12",
@@ -330,6 +363,7 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(summary_res.status_code, 200)
             summary_data = json.loads(summary_res.data)
             self.assertEqual(summary_data["workingDays"], 2)
+            self.assertEqual(summary_data["holidaysCount"], 1)
             self.assertEqual(summary_data["students"][0]["percentage"], 50.0)
 
             stu_att = self.app.get(
@@ -339,10 +373,13 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(stu_att.status_code, 200)
             stu_att_data = json.loads(stu_att.data)
             self.assertEqual(stu_att_data["academicYear"]["workingDays"], 2)
+            self.assertEqual(stu_att_data["academicYear"]["holidays"], 1)
             self.assertEqual(stu_att_data["month"]["present"], 1)
             self.assertEqual(stu_att_data["month"]["absent"], 1)
+            self.assertEqual(stu_att_data["month"]["holidays"], 1)
             self.assertEqual(stu_att_data["month"]["percentage"], 50.0)
-            self.assertEqual(len(stu_att_data["recentLogs"]), 2)
+            self.assertEqual(len(stu_att_data["recentLogs"]), 3)
+            self.assertEqual(stu_att_data["recentLogs"][0]["status"], "Holiday")
         finally:
             app_module.ADMIN_PASSWORD = orig_pw
             app_module._erp_seeded_done = orig_seeded

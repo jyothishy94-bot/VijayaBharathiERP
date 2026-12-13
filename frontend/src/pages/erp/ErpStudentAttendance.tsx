@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Sun,
   XCircle,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
@@ -36,6 +37,7 @@ const EMPTY_STATS: AttendanceStats = {
   present: 0,
   absent: 0,
   late: 0,
+  holidays: 0,
   percentage: 0,
 };
 
@@ -111,6 +113,26 @@ export default function ErpStudentAttendance() {
 
   return (
     <ErpLayout user={user} title="View Attendance" showBack backTo="/">
+      {/* Prominent Holiday Banner when todayStatus === "Holiday" */}
+      {!isLoading && data?.todayStatus === "Holiday" && (
+        <div className="bg-[#FFFBEB] border-2 border-[#F59E0B]/70 rounded-2xl p-4 shadow-sm flex items-start gap-3">
+          <div className="w-10 h-10 rounded-full bg-[#F59E0B] text-white flex items-center justify-center shrink-0">
+            <Sun className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="font-serif font-bold text-base text-slate-900">
+              Today is a Holiday
+            </h2>
+            <p className="text-xs text-slate-700 mt-0.5">
+              {formatFullDate(data.todayDate)} •{" "}
+              <span className="font-bold text-amber-800">
+                {data.todayHolidayReason || "School Holiday"}
+              </span>
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Period Toggle + Attendance % Summary Card */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-4">
         <div className="bg-slate-100 p-1 rounded-xl grid grid-cols-2 gap-1">
@@ -216,13 +238,19 @@ export default function ErpStudentAttendance() {
                   <span className="text-amber-600">Late</span>
                   <span className="font-bold text-amber-600">{activeStats.late}</span>
                 </div>
+                <div className="flex items-center justify-between gap-6">
+                  <span className="text-sky-700">Holidays</span>
+                  <span className="font-bold text-sky-700">
+                    {activeStats.holidays}
+                  </span>
+                </div>
               </div>
             </div>
 
             {/* Visual Horizontal Bar Comparison (Present / Absent / Late) */}
             <div className="pt-3 border-t border-slate-100 space-y-2.5">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Attendance Breakdown
+                Attendance Breakdown (Holidays Excluded)
               </p>
 
               <div className="space-y-1">
@@ -282,7 +310,7 @@ export default function ErpStudentAttendance() {
               Recent Attendance Log
             </h3>
             <span className="text-[11px] font-semibold text-slate-500">
-              {recentLogs.length} day{recentLogs.length === 1 ? "" : "s"}
+              {recentLogs.length} entr{recentLogs.length === 1 ? "y" : "ies"}
             </span>
           </div>
 
@@ -295,34 +323,50 @@ export default function ErpStudentAttendance() {
               {recentLogs.map((entry) => {
                 const isPresent = entry.status === "Present";
                 const isLate = entry.status === "Late";
+                const isHoliday = entry.status === "Holiday";
                 return (
                   <div
                     key={entry.date}
-                    className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                    className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                      isHoliday
+                        ? "bg-[#FFFBEB] border-amber-200"
+                        : "bg-slate-50 border-slate-200"
+                    }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {isPresent ? (
+                      {isHoliday ? (
+                        <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                      ) : isPresent ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                       ) : isLate ? (
                         <Clock className="w-4 h-4 text-amber-600 shrink-0" />
                       ) : (
                         <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
                       )}
-                      <p className="text-xs font-bold text-slate-900 truncate">
-                        {formatFullDate(entry.date)}
-                      </p>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {formatFullDate(entry.date)}
+                        </p>
+                        {isHoliday && entry.holidayReason && (
+                          <p className="text-[11px] text-amber-800 truncate">
+                            {entry.holidayReason}
+                          </p>
+                        )}
+                      </div>
                     </div>
 
                     <span
                       className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
-                        isPresent
-                          ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                          : isLate
-                            ? "bg-amber-50 border-amber-200 text-amber-700"
-                            : "bg-rose-50 border-rose-200 text-rose-700"
+                        isHoliday
+                          ? "bg-sky-50 border-sky-200 text-sky-700"
+                          : isPresent
+                            ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                            : isLate
+                              ? "bg-amber-50 border-amber-200 text-amber-700"
+                              : "bg-rose-50 border-rose-200 text-rose-700"
                       }`}
                     >
-                      {entry.status}
+                      {isHoliday ? "Holiday" : entry.status}
                     </span>
                   </div>
                 );
