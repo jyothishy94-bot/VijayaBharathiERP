@@ -143,10 +143,17 @@ export default function ErpHome() {
       icon: Award,
     },
     {
-      label: "Notices & Fees",
-      path: "/notices-fees",
+      label: "Fee Ledger",
+      path: "/fees",
       bg: "bg-[#F3E2EE]",
       iconBg: "bg-[#BE185D]",
+      icon: IndianRupee,
+    },
+    {
+      label: "Notice Board",
+      path: "/notices",
+      bg: "bg-[#E3F2FD]",
+      iconBg: "bg-[#0284C7]",
       icon: Bell,
     },
   ];
@@ -179,9 +186,13 @@ export default function ErpHome() {
       </div>
 
       {/* Live Notice Ticker */}
-      <div className="bg-rose-50 border border-rose-200/80 rounded-xl px-3.5 py-2 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setLocation("/notices")}
+        className="w-full text-left bg-rose-50 hover:bg-rose-100/70 border border-rose-200/80 rounded-xl px-3.5 py-2 overflow-hidden transition-colors"
+      >
         <p className="text-xs font-bold text-rose-700 truncate">{tickerText}</p>
-      </div>
+      </button>
 
       {isLoading ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
@@ -189,7 +200,7 @@ export default function ErpHome() {
           <span className="text-xs font-medium">Loading modules...</span>
         </div>
       ) : user.role === "parent" ? (
-        /* Student Home List: 4 full-width pastel horizontal cards */
+        /* Student Home List: 5 full-width pastel horizontal cards */
         <div className="flex flex-col gap-3">
           {studentItems.map((item) => {
             const Icon = item.icon;

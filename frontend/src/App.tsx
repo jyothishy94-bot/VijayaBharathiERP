@@ -40,6 +40,8 @@ import ErpDepartmentLogin from "@/pages/erp/ErpDepartmentLogin";
 import ErpHome from "@/pages/erp/ErpHome";
 import ErpStudents from "@/pages/erp/ErpStudents";
 import ErpNotices from "@/pages/erp/ErpNotices";
+import ErpAttendance from "@/pages/erp/ErpAttendance";
+import ErpStudentAttendance from "@/pages/erp/ErpStudentAttendance";
 import WebsiteSettingsHub from "@/pages/erp/website/WebsiteSettingsHub";
 import WebsiteAdmissions from "@/pages/erp/website/WebsiteAdmissions";
 import WebsiteSeats from "@/pages/erp/website/WebsiteSeats";
@@ -47,12 +49,9 @@ import WebsiteMessagesPage from "@/pages/erp/website/WebsiteMessagesPage";
 import WebsiteChatSettings from "@/pages/erp/website/WebsiteChatSettings";
 import WebsiteAppSettings from "@/pages/erp/website/WebsiteAppSettings";
 import {
-  ErpAttendanceModule,
   ErpFeesModule,
   ErpMarksModule,
-  ErpStudentAttendanceView,
   ErpStudentMarksView,
-  ErpStudentNoticesFees,
   ErpStudentProfilePage,
 } from "@/pages/erp/ErpModulePages";
 
@@ -91,7 +90,7 @@ function AppRouter() {
           <Route path="/login/department" component={ErpDepartmentLogin} />
           <Route path="/home" component={ErpHome} />
           <Route path="/students" component={ErpStudents} />
-          <Route path="/attendance" component={ErpAttendanceModule} />
+          <Route path="/attendance" component={ErpAttendance} />
           <Route path="/marks" component={ErpMarksModule} />
           <Route path="/fees" component={ErpFeesModule} />
           <Route path="/notices" component={ErpNotices} />
@@ -102,9 +101,8 @@ function AppRouter() {
           <Route path="/website-settings/chat" component={WebsiteChatSettings} />
           <Route path="/website-settings/app" component={WebsiteAppSettings} />
           <Route path="/profile" component={ErpStudentProfilePage} />
-          <Route path="/attendance-view" component={ErpStudentAttendanceView} />
+          <Route path="/attendance-view" component={ErpStudentAttendance} />
           <Route path="/marks-view" component={ErpStudentMarksView} />
-          <Route path="/notices-fees" component={ErpStudentNoticesFees} />
 
           <Route>
             <Redirect to="/" />

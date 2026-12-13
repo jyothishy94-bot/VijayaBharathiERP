@@ -259,3 +259,136 @@ export async function bulkImportErpStudents(
   }
   return response.json();
 }
+
+export type AttendanceStatus = "Present" | "Absent" | "Late";
+
+export interface ClassAttendanceStudent {
+  admissionNo: string;
+  rollNo: string;
+  studentName: string;
+  gender: string;
+  status: AttendanceStatus;
+}
+
+export interface ClassAttendanceResponse {
+  grade: string;
+  section: string;
+  date: string;
+  alreadyMarked: boolean;
+  markedByName: string;
+  updatedAt: string;
+  students: ClassAttendanceStudent[];
+}
+
+export interface ClassAttendanceSummaryStudent {
+  admissionNo: string;
+  rollNo: string;
+  studentName: string;
+  workingDays: number;
+  present: number;
+  absent: number;
+  late: number;
+  percentage: number;
+}
+
+export interface ClassAttendanceSummaryResponse {
+  grade: string;
+  section: string;
+  month: string;
+  workingDays: number;
+  students: ClassAttendanceSummaryStudent[];
+}
+
+export interface AttendanceStats {
+  workingDays: number;
+  present: number;
+  absent: number;
+  late: number;
+  percentage: number;
+}
+
+export interface StudentAttendanceResponse {
+  academicYear: AttendanceStats;
+  month: AttendanceStats & { month: string };
+  recentLogs: Array<{ date: string; status: AttendanceStatus }>;
+}
+
+export async function fetchClassAttendance(
+  grade: string,
+  section: string,
+  date: string
+): Promise<ClassAttendanceResponse> {
+  const qs = new URLSearchParams({ grade, section, date });
+  const response = await fetch(getBackendUrl(`/api/erp/attendance?${qs.toString()}`), {
+    method: "GET",
+    headers: getErpAuthHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load class attendance."));
+  }
+  return response.json();
+}
+
+export async function saveClassAttendance(
+  grade: string,
+  section: string,
+  date: string,
+  records: Record<string, AttendanceStatus>
+): Promise<{
+  ok: boolean;
+  summary: { total: number; present: number; absent: number; late: number };
+}> {
+  const response = await fetch(getBackendUrl("/api/erp/attendance"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify({ grade, section, date, records }),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to save daily attendance."));
+  }
+  return response.json();
+}
+
+export async function fetchClassAttendanceSummary(
+  grade: string,
+  section: string,
+  month: string
+): Promise<ClassAttendanceSummaryResponse> {
+  const qs = new URLSearchParams({ grade, section, month });
+  const response = await fetch(
+    getBackendUrl(`/api/erp/attendance/summary?${qs.toString()}`),
+    {
+      method: "GET",
+      headers: getErpAuthHeaders(),
+      cache: "no-store",
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load attendance report."));
+  }
+  return response.json();
+}
+
+export async function fetchStudentAttendance(
+  admissionNo: string,
+  month?: string
+): Promise<StudentAttendanceResponse> {
+  const qs = new URLSearchParams();
+  if (month) qs.set("month", month);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const response = await fetch(
+    getBackendUrl(
+      `/api/erp/attendance/student/${encodeURIComponent(admissionNo)}${suffix}`
+    ),
+    {
+      method: "GET",
+      headers: getErpAuthHeaders(),
+      cache: "no-store",
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load student attendance."));
+  }
+  return response.json();
+}

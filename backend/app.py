@@ -1886,6 +1886,7 @@ def notice_item(notice_id):
 
 ERP_USERS_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_users.json")
 ERP_STUDENTS_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_students.json")
+ERP_ATTENDANCE_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_attendance.json")
 ERP_GRADE_ORDER = {grade: idx for idx, grade in enumerate(VALID_CLASSES)}
 ERP_CLASS_ALIASES = {grade.lower(): grade for grade in VALID_CLASSES}
 for _idx in range(1, 11):
@@ -1974,7 +1975,12 @@ def _save_erp_doc(collection_name, tmp_filepath, doc_id, record):
             except Exception as e:
                 print(f"Warning: Firestore save {collection_name}/{doc_id} failed, using /tmp fallback: {e}")
         records = _read_erp_tmp_json(tmp_filepath, [])
-        key_field = "username" if collection_name == "erp_users" else "admissionNo"
+        if collection_name == "erp_users":
+            key_field = "username"
+        elif collection_name == "erp_students":
+            key_field = "admissionNo"
+        else:
+            key_field = "id"
         idx = next(
             (i for i, item in enumerate(records) if item.get("id") == doc_id or item.get(key_field) == doc_id),
             None,
@@ -2653,6 +2659,317 @@ def erp_sync_approved_admissions():
         _batch_save_erp_docs("erp_students", ERP_STUDENTS_TMP_FILE, to_persist)
 
     return _no_store_json({"success": True, "synced": synced, "skipped": skipped})
+
+
+# --- ERP Phase 2: Fast Daily Attendance (erp_attendance) ---
+
+_ATTENDANCE_STATUS_MAP = {
+    "P": "Present",
+    "PRESENT": "Present",
+    "A": "Absent",
+    "ABSENT": "Absent",
+    "L": "Late",
+    "LATE": "Late",
+}
+
+
+def _ist_today_str():
+    ist_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+    return ist_now.strftime("%Y-%m-%d")
+
+
+def _normalize_attendance_date(raw_date):
+    val = str(raw_date or "").strip()
+    if not val:
+        return _ist_today_str()
+    try:
+        return datetime.datetime.strptime(val, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
+
+
+def _normalize_attendance_month(raw_month, fallback_date=None):
+    val = str(raw_month or "").strip()
+    if not val:
+        base = fallback_date or _ist_today_str()
+        return base[:7]
+    try:
+        return datetime.datetime.strptime(val, "%Y-%m").strftime("%Y-%m")
+    except ValueError:
+        return ""
+
+
+def _normalize_attendance_status(raw_status):
+    return _ATTENDANCE_STATUS_MAP.get(str(raw_status or "").strip().upper(), "")
+
+
+def _attendance_doc_id(date_str, grade, section):
+    return f"{grade}_{section}_{date_str}".replace(" ", "_")
+
+
+def _compute_attendance_counts(records_list):
+    working_days = len(records_list)
+    present = sum(1 for st in records_list if st == "Present")
+    absent = sum(1 for st in records_list if st == "Absent")
+    late = sum(1 for st in records_list if st == "Late")
+    percentage = round(((present + late) / working_days) * 100, 1) if working_days > 0 else 0
+    return {
+        "workingDays": working_days,
+        "present": present,
+        "absent": absent,
+        "late": late,
+        "percentage": percentage,
+    }
+
+
+@app.route("/api/erp/attendance", methods=["GET", "POST"])
+def erp_attendance_route():
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    role = user.get("role")
+    if role not in ("principal", "teacher"):
+        return jsonify({"error": "Forbidden"}), 403
+
+    _ensure_erp_seeded()
+
+    if request.method == "GET":
+        raw_grade = request.args.get("grade") or (user.get("assignedGrade") if role == "teacher" else "") or "Class 9"
+        raw_section = request.args.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
+        grade = _normalize_erp_grade(raw_grade)
+        section = _normalize_erp_section(raw_section)
+        date_str = _normalize_attendance_date(request.args.get("date"))
+
+        if not grade or not section or not date_str:
+            return jsonify({"error": "Valid grade, section, and date (YYYY-MM-DD) are required."}), 400
+
+        all_students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+        class_students = [
+            s for s in all_students
+            if s.get("grade") == grade
+            and str(s.get("section") or "A").upper() == section
+            and s.get("status", "Active") == "Active"
+        ]
+
+        all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
+        target_doc = next(
+            (
+                d for d in all_attendance
+                if d.get("grade") == grade
+                and str(d.get("section") or "A").upper() == section
+                and d.get("date") == date_str
+            ),
+            None,
+        )
+        already_marked = bool(target_doc)
+        target_records = (target_doc.get("records") or {}) if target_doc else {}
+
+        students_out = []
+        for stu in class_students:
+            adm_no = str(stu.get("admissionNo") or "").strip().upper()
+            existing_status = _normalize_attendance_status(target_records.get(adm_no))
+            status_val = existing_status if existing_status else "Present"
+            students_out.append({
+                "admissionNo": adm_no,
+                "rollNo": str(stu.get("rollNo") or ""),
+                "studentName": str(stu.get("studentName") or ""),
+                "gender": str(stu.get("gender") or "Male"),
+                "status": status_val,
+            })
+
+        return _no_store_json({
+            "grade": grade,
+            "section": section,
+            "date": date_str,
+            "alreadyMarked": already_marked,
+            "markedByName": (target_doc or {}).get("markedByName", ""),
+            "updatedAt": (target_doc or {}).get("updatedAt", ""),
+            "students": students_out,
+        })
+
+    # POST: Upsert daily attendance roll call
+    data = request.get_json(silent=True) or {}
+    raw_grade = data.get("grade") or (user.get("assignedGrade") if role == "teacher" else "")
+    raw_section = data.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
+    grade = _normalize_erp_grade(raw_grade)
+    section = _normalize_erp_section(raw_section)
+    date_str = _normalize_attendance_date(data.get("date"))
+
+    if not grade or not section or not date_str:
+        return jsonify({"error": "Valid grade, section, and date (YYYY-MM-DD) are required."}), 400
+
+    raw_records = data.get("records")
+    if not isinstance(raw_records, dict) or not raw_records:
+        return jsonify({"error": "records dictionary mapping admissionNo -> status is required."}), 400
+
+    normalized_records = {}
+    for adm_key, raw_st in raw_records.items():
+        adm_no = str(adm_key or "").strip().upper()
+        if raw_st not in ("Present", "Absent", "Late"):
+            return jsonify({"error": f"Invalid attendance status '{raw_st}'. Expected Present, Absent, or Late."}), 400
+        if adm_no:
+            normalized_records[adm_no] = raw_st
+
+    if not normalized_records:
+        return jsonify({"error": "At least one valid attendance record is required."}), 400
+
+    doc_id = _attendance_doc_id(date_str, grade, section)
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    attendance_doc = {
+        "id": doc_id,
+        "grade": grade,
+        "section": section,
+        "date": date_str,
+        "records": normalized_records,
+        "markedBy": user.get("username", ""),
+        "markedByName": user.get("name", user.get("username", "")),
+        "updatedAt": now_iso,
+    }
+    _save_erp_doc("erp_attendance", ERP_ATTENDANCE_TMP_FILE, doc_id, attendance_doc)
+
+    present_count = sum(1 for v in normalized_records.values() if v == "Present")
+    absent_count = sum(1 for v in normalized_records.values() if v == "Absent")
+    late_count = sum(1 for v in normalized_records.values() if v == "Late")
+
+    return _no_store_json({
+        "ok": True,
+        "summary": {
+            "total": len(normalized_records),
+            "present": present_count,
+            "absent": absent_count,
+            "late": late_count,
+        },
+    })
+
+
+@app.route("/api/erp/attendance/summary", methods=["GET"])
+def erp_attendance_summary_route():
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    role = user.get("role")
+    if role not in ("principal", "teacher"):
+        return jsonify({"error": "Forbidden"}), 403
+
+    _ensure_erp_seeded()
+
+    raw_grade = request.args.get("grade") or (user.get("assignedGrade") if role == "teacher" else "") or "Class 9"
+    raw_section = request.args.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
+    grade = _normalize_erp_grade(raw_grade)
+    section = _normalize_erp_section(raw_section)
+    raw_month = str(request.args.get("month") or "").strip()
+
+    if not grade or not section:
+        return jsonify({"error": "Valid grade and section are required."}), 400
+
+    if raw_month.lower() == "all":
+        month_str = "all"
+    else:
+        month_str = _normalize_attendance_month(raw_month)
+        if not month_str:
+            return jsonify({"error": "Invalid month format. Expected YYYY-MM or 'all'."}), 400
+
+    all_students = _sort_erp_students(_load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE))
+    class_students = [
+        s for s in all_students
+        if s.get("grade") == grade
+        and str(s.get("section") or "A").upper() == section
+        and s.get("status", "Active") == "Active"
+    ]
+
+    all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
+    matching_docs = [
+        d for d in all_attendance
+        if d.get("grade") == grade
+        and str(d.get("section") or "A").upper() == section
+        and (month_str == "all" or str(d.get("date") or "").startswith(month_str))
+    ]
+
+    students_summary = []
+    for stu in class_students:
+        adm_no = str(stu.get("admissionNo") or "").strip().upper()
+        statuses = []
+        for doc in matching_docs:
+            st = _normalize_attendance_status((doc.get("records") or {}).get(adm_no))
+            if st:
+                statuses.append(st)
+        stats = _compute_attendance_counts(statuses)
+        students_summary.append({
+            "admissionNo": adm_no,
+            "rollNo": str(stu.get("rollNo") or ""),
+            "studentName": str(stu.get("studentName") or ""),
+            **stats,
+        })
+
+    return _no_store_json({
+        "grade": grade,
+        "section": section,
+        "month": month_str,
+        "workingDays": len(matching_docs),
+        "students": students_summary,
+    })
+
+
+@app.route("/api/erp/attendance/student/<string:admission_no>", methods=["GET"])
+def erp_student_attendance_route(admission_no):
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    _ensure_erp_seeded()
+    role = user.get("role")
+    target_adm = str(admission_no or "").strip().upper()
+    if not target_adm:
+        return jsonify({"error": "admissionNo is required."}), 400
+
+    if role == "parent":
+        if target_adm != str(user.get("admissionNo") or "").strip().upper():
+            return jsonify({"error": "Forbidden"}), 403
+    elif role not in ("principal", "teacher"):
+        return jsonify({"error": "Forbidden"}), 403
+
+    students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    student = next(
+        (s for s in students if str(s.get("admissionNo") or "").strip().upper() == target_adm),
+        None,
+    )
+    if not student:
+        return jsonify({"error": "Student record not found."}), 404
+
+    month_str = _normalize_attendance_month(request.args.get("month"))
+    if not month_str:
+        return jsonify({"error": "Invalid month format. Expected YYYY-MM."}), 400
+
+    stu_grade = student.get("grade", "")
+    stu_section = str(student.get("section") or "A").upper()
+
+    all_attendance = _load_erp_collection("erp_attendance", ERP_ATTENDANCE_TMP_FILE)
+    all_logs = []
+    for doc in all_attendance:
+        recs = doc.get("records") or {}
+        same_class = doc.get("grade") == stu_grade and str(doc.get("section") or "A").upper() == stu_section
+        if not (same_class or target_adm in recs):
+            continue
+        st = _normalize_attendance_status(recs.get(target_adm))
+        date_val = str(doc.get("date") or "").strip()
+        if st and date_val:
+            all_logs.append({"date": date_val, "status": st})
+
+    all_logs.sort(key=lambda item: item["date"], reverse=True)
+    academic_stats = _compute_attendance_counts([l["status"] for l in all_logs])
+    month_logs = [l for l in all_logs if l["date"].startswith(month_str)]
+    month_stats = _compute_attendance_counts([l["status"] for l in month_logs])
+
+    return _no_store_json({
+        "academicYear": academic_stats,
+        "month": {
+            "month": month_str,
+            **month_stats,
+        },
+        "recentLogs": all_logs[:30],
+    })
 
 
 @app.route("/download-apk", methods=["GET"])

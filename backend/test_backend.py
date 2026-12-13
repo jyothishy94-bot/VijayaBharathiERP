@@ -2,7 +2,7 @@ import unittest
 import json
 import os
 import shutil
-from app import app, SEATS_FILE, DOCX_FILE, ERP_USERS_TMP_FILE, ERP_STUDENTS_TMP_FILE
+from app import app, SEATS_FILE, DOCX_FILE, ERP_USERS_TMP_FILE, ERP_STUDENTS_TMP_FILE, ERP_ATTENDANCE_TMP_FILE
 
 class TestBackend(unittest.TestCase):
     def setUp(self):
@@ -28,6 +28,12 @@ class TestBackend(unittest.TestCase):
             with open(ERP_STUDENTS_TMP_FILE, "r") as f:
                 self.erp_students_backup = f.read()
             os.remove(ERP_STUDENTS_TMP_FILE)
+
+        self.erp_attendance_backup = None
+        if os.path.exists(ERP_ATTENDANCE_TMP_FILE):
+            with open(ERP_ATTENDANCE_TMP_FILE, "r") as f:
+                self.erp_attendance_backup = f.read()
+            os.remove(ERP_ATTENDANCE_TMP_FILE)
 
         # Backup Admissions_2026.docx if it exists
         self.docx_backup = False
@@ -66,6 +72,12 @@ class TestBackend(unittest.TestCase):
                 f.write(self.erp_students_backup)
         elif os.path.exists(ERP_STUDENTS_TMP_FILE):
             os.remove(ERP_STUDENTS_TMP_FILE)
+
+        if self.erp_attendance_backup is not None:
+            with open(ERP_ATTENDANCE_TMP_FILE, "w") as f:
+                f.write(self.erp_attendance_backup)
+        elif os.path.exists(ERP_ATTENDANCE_TMP_FILE):
+            os.remove(ERP_ATTENDANCE_TMP_FILE)
 
         if os.path.exists(DOCX_FILE):
             os.remove(DOCX_FILE)
@@ -259,6 +271,78 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(ok_parent.status_code, 200)
             parent_data = json.loads(ok_parent.data)
             self.assertEqual(parent_data["user"]["role"], "parent")
+            parent_token = parent_data["token"]
+
+            # 6. Phase 2 Daily Attendance: starts at 0, teacher marks roll call, summary & student view update
+            empty_stu_att = self.app.get(
+                "/api/erp/attendance/student/VBHS-9001?month=2026-12",
+                headers={"X-ERP-Token": parent_token},
+            )
+            self.assertEqual(empty_stu_att.status_code, 200)
+            self.assertEqual(json.loads(empty_stu_att.data)["academicYear"]["workingDays"], 0)
+
+            forbidden_stu_att = self.app.get(
+                "/api/erp/attendance/student/VBHS-9999?month=2026-12",
+                headers={"X-ERP-Token": parent_token},
+            )
+            self.assertEqual(forbidden_stu_att.status_code, 403)
+
+            roll_get = self.app.get(
+                "/api/erp/attendance?grade=Class%206&section=B&date=2026-12-13",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertEqual(roll_get.status_code, 200)
+            roll_data = json.loads(roll_get.data)
+            self.assertFalse(roll_data["alreadyMarked"])
+            self.assertEqual(roll_data["students"][0]["status"], "Present")
+
+            roll_save_1 = self.app.post(
+                "/api/erp/attendance",
+                data=json.dumps({
+                    "grade": "Class 6",
+                    "section": "B",
+                    "date": "2026-12-12",
+                    "records": {"VBHS-9001": "Present"},
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(roll_save_1.status_code, 200)
+            self.assertTrue(json.loads(roll_save_1.data)["ok"])
+
+            roll_save_2 = self.app.post(
+                "/api/erp/attendance",
+                data=json.dumps({
+                    "grade": "Class 6",
+                    "section": "B",
+                    "date": "2026-12-13",
+                    "records": {"VBHS-9001": "Absent"},
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(roll_save_2.status_code, 200)
+
+            summary_res = self.app.get(
+                "/api/erp/attendance/summary?grade=Class%206&section=B&month=2026-12",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertEqual(summary_res.status_code, 200)
+            summary_data = json.loads(summary_res.data)
+            self.assertEqual(summary_data["workingDays"], 2)
+            self.assertEqual(summary_data["students"][0]["percentage"], 50.0)
+
+            stu_att = self.app.get(
+                "/api/erp/attendance/student/VBHS-9001?month=2026-12",
+                headers={"X-ERP-Token": parent_token},
+            )
+            self.assertEqual(stu_att.status_code, 200)
+            stu_att_data = json.loads(stu_att.data)
+            self.assertEqual(stu_att_data["academicYear"]["workingDays"], 2)
+            self.assertEqual(stu_att_data["month"]["present"], 1)
+            self.assertEqual(stu_att_data["month"]["absent"], 1)
+            self.assertEqual(stu_att_data["month"]["percentage"], 50.0)
+            self.assertEqual(len(stu_att_data["recentLogs"]), 2)
         finally:
             app_module.ADMIN_PASSWORD = orig_pw
             app_module._erp_seeded_done = orig_seeded

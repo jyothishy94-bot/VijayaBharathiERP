@@ -1,0 +1,562 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { useLocation } from "wouter";
+import {
+  AlertCircle,
+  BarChart3,
+  CalendarCheck,
+  CheckCheck,
+  CheckCircle2,
+  Loader2,
+  Save,
+  UserPlus,
+  Users,
+  XCircle,
+} from "lucide-react";
+import { ErpLayout } from "@/components/ErpLayout";
+import { useToast } from "@/hooks/use-toast";
+import {
+  AttendanceStatus,
+  ClassAttendanceResponse,
+  ClassAttendanceSummaryResponse,
+  ErpUser,
+  fetchClassAttendance,
+  fetchClassAttendanceSummary,
+  getStoredErpToken,
+  getStoredErpUser,
+  saveClassAttendance,
+} from "@/lib/erpApi";
+import { VALID_CLASSES } from "@/lib/firebase";
+
+const SECTIONS = ["A", "B", "C", "D"] as const;
+
+const getTodayIso = () => new Date().toLocaleDateString("en-CA");
+const getCurrentMonthIso = () => getTodayIso().slice(0, 7);
+
+const getPctBadgeClass = (pct: number, workingDays: number) => {
+  if (workingDays === 0) return "bg-slate-100 text-slate-500 border-slate-200";
+  if (pct >= 75) return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (pct >= 60) return "bg-amber-50 text-amber-700 border-amber-200";
+  return "bg-rose-50 text-rose-700 border-rose-200";
+};
+
+export default function ErpAttendance() {
+  const [, setLocation] = useLocation();
+  const { toast } = useToast();
+  const [user] = useState<ErpUser | null>(() => getStoredErpUser());
+
+  const [activeTab, setActiveTab] = useState<"mark" | "report">("mark");
+  const [grade, setGrade] = useState<string>(
+    user?.role === "teacher" && user.assignedGrade ? user.assignedGrade : "Class 9"
+  );
+  const [section, setSection] = useState<string>(
+    user?.role === "teacher" && user.assignedSection ? user.assignedSection : "A"
+  );
+  const [date, setDate] = useState<string>(getTodayIso);
+  const [month, setMonth] = useState<string>(getCurrentMonthIso);
+  const [allTimeReport, setAllTimeReport] = useState<boolean>(false);
+
+  // Mark Daily Attendance state
+  const [attendanceData, setAttendanceData] = useState<ClassAttendanceResponse | null>(
+    null
+  );
+  const [draftRecords, setDraftRecords] = useState<Record<string, AttendanceStatus>>({});
+  const [isLoadingDaily, setIsLoadingDaily] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Monthly Report state
+  const [reportData, setReportData] = useState<ClassAttendanceSummaryResponse | null>(
+    null
+  );
+  const [isLoadingReport, setIsLoadingReport] = useState(false);
+
+  const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    if (!getStoredErpToken() || !user) {
+      setLocation("/");
+      return;
+    }
+    if (user.role === "parent") {
+      setLocation("/attendance-view");
+    }
+  }, [user, setLocation]);
+
+  const loadDailyAttendance = async () => {
+    if (!user || user.role === "parent") return;
+    setIsLoadingDaily(true);
+    setErrorMsg("");
+    try {
+      const res = await fetchClassAttendance(grade, section, date);
+      setAttendanceData(res);
+      const initial: Record<string, AttendanceStatus> = {};
+      res.students.forEach((stu) => {
+        initial[stu.admissionNo] = stu.status || "Present";
+      });
+      setDraftRecords(initial);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to load daily roll call.");
+    } finally {
+      setIsLoadingDaily(false);
+    }
+  };
+
+  const loadMonthlyReport = async () => {
+    if (!user || user.role === "parent") return;
+    setIsLoadingReport(true);
+    setErrorMsg("");
+    try {
+      const res = await fetchClassAttendanceSummary(
+        grade,
+        section,
+        allTimeReport ? "all" : month
+      );
+      setReportData(res);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to load monthly attendance report.");
+    } finally {
+      setIsLoadingReport(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "mark") {
+      loadDailyAttendance();
+    } else {
+      loadMonthlyReport();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, grade, section, date, month, allTimeReport]);
+
+  const students = attendanceData?.students || [];
+
+  const liveCounts = useMemo(() => {
+    let present = 0;
+    let absent = 0;
+    let late = 0;
+    students.forEach((stu) => {
+      const st = draftRecords[stu.admissionNo] || "Present";
+      if (st === "Present") present += 1;
+      else if (st === "Absent") absent += 1;
+      else if (st === "Late") late += 1;
+    });
+    return { total: students.length, present, absent, late };
+  }, [students, draftRecords]);
+
+  if (!user || user.role === "parent") return null;
+
+  const setStudentStatus = (admissionNo: string, status: AttendanceStatus) => {
+    setDraftRecords((prev) => ({ ...prev, [admissionNo]: status }));
+  };
+
+  const handleMarkAll = (status: AttendanceStatus) => {
+    const next: Record<string, AttendanceStatus> = {};
+    students.forEach((stu) => {
+      next[stu.admissionNo] = status;
+    });
+    setDraftRecords(next);
+  };
+
+  const handleSaveAttendance = async () => {
+    if (students.length === 0) return;
+    setIsSaving(true);
+    setErrorMsg("");
+    try {
+      const res = await saveClassAttendance(grade, section, date, draftRecords);
+      toast({
+        title: "Attendance Saved",
+        description: `${grade} – Section ${section} (${date}): ${res.summary.present} Present, ${res.summary.absent} Absent, ${res.summary.late} Late.`,
+      });
+      await loadDailyAttendance();
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to save attendance.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <ErpLayout user={user} title="Daily Attendance" showBack>
+      {/* Top 2-Tab Switcher */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setActiveTab("mark")}
+          className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+            activeTab === "mark"
+              ? "bg-[#244B3C] text-white shadow-sm"
+              : "text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <CalendarCheck className="w-4 h-4" />
+          <span>Mark Daily Attendance</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("report")}
+          className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+            activeTab === "report"
+              ? "bg-[#244B3C] text-white shadow-sm"
+              : "text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          <span>Monthly Report (%)</span>
+        </button>
+      </div>
+
+      {/* Class, Section & Date/Month Selectors */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+              Class
+            </label>
+            <select
+              value={grade}
+              onChange={(e) => setGrade(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-xs font-semibold text-slate-900 outline-none"
+            >
+              {VALID_CLASSES.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+              Section
+            </label>
+            <select
+              value={section}
+              onChange={(e) => setSection(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-xs font-semibold text-slate-900 outline-none"
+            >
+              {SECTIONS.map((s) => (
+                <option key={s} value={s}>
+                  Section {s}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {activeTab === "mark" ? (
+          <div className="flex flex-wrap items-end justify-between gap-2.5 pt-1 border-t border-slate-100">
+            <div className="flex-1 min-w-[150px]">
+              <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                Attendance Date
+              </label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value || getTodayIso())}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-xs font-semibold text-slate-900 outline-none"
+              />
+            </div>
+
+            <span
+              className={`px-3 py-2 rounded-xl text-[11px] font-bold border ${
+                attendanceData?.alreadyMarked
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : "bg-amber-50 border-amber-200 text-amber-700"
+              }`}
+            >
+              {attendanceData?.alreadyMarked
+                ? `Saved${attendanceData.markedByName ? ` (by ${attendanceData.markedByName})` : ""}`
+                : "New Roll Call"}
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end justify-between gap-2.5 pt-1 border-t border-slate-100">
+            <div className="flex-1 min-w-[150px]">
+              <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                Month
+              </label>
+              <input
+                type="month"
+                value={month}
+                disabled={allTimeReport}
+                onChange={(e) => setMonth(e.target.value || getCurrentMonthIso())}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-xs font-semibold text-slate-900 outline-none disabled:opacity-50"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAllTimeReport((v) => !v)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                allTimeReport
+                  ? "bg-[#244B3C] border-[#244B3C] text-white"
+                  : "bg-slate-50 border-slate-200 text-slate-700"
+              }`}
+            >
+              {allTimeReport ? "Showing: All Time" : "All Time"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {activeTab === "mark" ? (
+        <>
+          {/* Live Counter Strip */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm grid grid-cols-4 gap-2 text-center">
+            <div>
+              <p className="text-base font-bold text-slate-900">{liveCounts.total}</p>
+              <p className="text-[10px] font-semibold text-slate-500 uppercase">Total</p>
+            </div>
+            <div className="border-l border-slate-200">
+              <p className="text-base font-bold text-emerald-700">{liveCounts.present}</p>
+              <p className="text-[10px] font-semibold text-emerald-700 uppercase">
+                Present
+              </p>
+            </div>
+            <div className="border-l border-slate-200">
+              <p className="text-base font-bold text-rose-600">{liveCounts.absent}</p>
+              <p className="text-[10px] font-semibold text-rose-600 uppercase">
+                Absent
+              </p>
+            </div>
+            <div className="border-l border-slate-200">
+              <p className="text-base font-bold text-amber-600">{liveCounts.late}</p>
+              <p className="text-[10px] font-semibold text-amber-600 uppercase">Late</p>
+            </div>
+          </div>
+
+          {isLoadingDaily ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
+              <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
+              <span className="text-xs font-medium">Loading class roster...</span>
+            </div>
+          ) : students.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+              <Users className="w-10 h-10 text-slate-300 mx-auto" />
+              <div>
+                <p className="text-sm font-bold text-slate-900">
+                  No Students in {grade} – Section {section}
+                </p>
+                <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
+                  Add real students in the Student Directory first to start taking daily attendance.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLocation("/students")}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#244B3C] text-white text-xs font-bold shadow-sm"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Open Student Directory</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5 pb-20">
+              {/* Quick Bulk Buttons */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleMarkAll("Present")}
+                  className="py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <CheckCheck className="w-4 h-4" />
+                  <span>All Present</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleMarkAll("Absent")}
+                  className="py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>All Absent</span>
+                </button>
+              </div>
+
+              {/* Roll Call Student Cards */}
+              {students.map((stu) => {
+                const current = draftRecords[stu.admissionNo] || "Present";
+                return (
+                  <div
+                    key={stu.admissionNo}
+                    className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-amber-200 text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
+                          #{stu.rollNo || "—"}
+                        </span>
+                        <p className="font-bold text-sm text-slate-900 truncate">
+                          {stu.studentName}
+                        </p>
+                      </div>
+                      <p className="text-[11px] font-mono text-slate-500 mt-1">
+                        {stu.admissionNo}
+                      </p>
+                    </div>
+
+                    {/* 3 Large Status Pills: P / A / L */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setStudentStatus(stu.admissionNo, "Present")}
+                        className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
+                          current === "Present"
+                            ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
+                            : "bg-slate-50 border-slate-200 text-slate-500"
+                        }`}
+                        aria-label={`Mark ${stu.studentName} Present`}
+                      >
+                        P
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudentStatus(stu.admissionNo, "Absent")}
+                        className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
+                          current === "Absent"
+                            ? "bg-rose-600 border-rose-600 text-white shadow-sm"
+                            : "bg-slate-50 border-slate-200 text-slate-500"
+                        }`}
+                        aria-label={`Mark ${stu.studentName} Absent`}
+                      >
+                        A
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudentStatus(stu.admissionNo, "Late")}
+                        className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
+                          current === "Late"
+                            ? "bg-amber-500 border-amber-500 text-white shadow-sm"
+                            : "bg-slate-50 border-slate-200 text-slate-500"
+                        }`}
+                        aria-label={`Mark ${stu.studentName} Late`}
+                      >
+                        L
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Sticky Bottom Save Attendance Button */}
+              <div className="sticky bottom-12 z-20 pt-2">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={handleSaveAttendance}
+                  className="w-full py-3.5 rounded-2xl bg-[#244B3C] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg disabled:opacity-60"
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Saving Attendance...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>Save Attendance</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : /* Tab 2: Monthly Report (%) */ isLoadingReport ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
+          <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
+          <span className="text-xs font-medium">Calculating monthly report...</span>
+        </div>
+      ) : !reportData || reportData.students.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+          <Users className="w-10 h-10 text-slate-300 mx-auto" />
+          <div>
+            <p className="text-sm font-bold text-slate-900">
+              No Students in {grade} – Section {section}
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Add students in Student Directory to view monthly attendance percentages.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3 pb-4">
+          <div className="bg-[#FDF6EC] border border-amber-200/80 rounded-2xl px-4 py-3 flex items-center justify-between text-xs">
+            <span className="font-bold text-[#244B3C]">
+              {reportData.grade} – Section {reportData.section} (
+              {reportData.month === "all" ? "All Time" : reportData.month})
+            </span>
+            <span className="font-bold text-slate-800 flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#244B3C]" />
+              {reportData.workingDays} Working Day{reportData.workingDays === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          {reportData.students.map((stu) => (
+            <div
+              key={stu.admissionNo}
+              className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
+                      #{stu.rollNo || "—"}
+                    </span>
+                    <p className="font-bold text-sm text-slate-900 truncate">
+                      {stu.studentName}
+                    </p>
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                    {stu.admissionNo}
+                  </p>
+                </div>
+
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-extrabold border shrink-0 ${getPctBadgeClass(
+                    stu.percentage,
+                    stu.workingDays
+                  )}`}
+                >
+                  {stu.percentage}%
+                </span>
+              </div>
+
+              {/* Mini Progress Bar */}
+              <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    stu.workingDays === 0
+                      ? "bg-slate-300"
+                      : stu.percentage >= 75
+                        ? "bg-emerald-600"
+                        : stu.percentage >= 60
+                          ? "bg-amber-500"
+                          : "bg-rose-600"
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, stu.percentage))}%` }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-slate-600 pt-0.5">
+                <span>Working: {stu.workingDays}</span>
+                <span className="text-emerald-700 font-semibold">
+                  Present: {stu.present}
+                </span>
+                <span className="text-rose-600 font-semibold">
+                  Absent: {stu.absent}
+                </span>
+                <span className="text-amber-600 font-semibold">Late: {stu.late}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </ErpLayout>
+  );
+}
