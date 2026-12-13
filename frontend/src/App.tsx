@@ -42,18 +42,17 @@ import ErpStudents from "@/pages/erp/ErpStudents";
 import ErpNotices from "@/pages/erp/ErpNotices";
 import ErpAttendance from "@/pages/erp/ErpAttendance";
 import ErpStudentAttendance from "@/pages/erp/ErpStudentAttendance";
+import ErpFees from "@/pages/erp/ErpFees";
+import ErpStudentFees from "@/pages/erp/ErpStudentFees";
+import ErpMarks from "@/pages/erp/ErpMarks";
+import ErpStudentMarks from "@/pages/erp/ErpStudentMarks";
 import WebsiteSettingsHub from "@/pages/erp/website/WebsiteSettingsHub";
 import WebsiteAdmissions from "@/pages/erp/website/WebsiteAdmissions";
 import WebsiteSeats from "@/pages/erp/website/WebsiteSeats";
 import WebsiteMessagesPage from "@/pages/erp/website/WebsiteMessagesPage";
 import WebsiteChatSettings from "@/pages/erp/website/WebsiteChatSettings";
 import WebsiteAppSettings from "@/pages/erp/website/WebsiteAppSettings";
-import {
-  ErpFeesModule,
-  ErpMarksModule,
-  ErpStudentMarksView,
-  ErpStudentProfilePage,
-} from "@/pages/erp/ErpModulePages";
+import { ErpStudentProfilePage } from "@/pages/erp/ErpModulePages";
 
 const queryClient = new QueryClient();
 const isNative = Capacitor.isNativePlatform();
@@ -91,8 +90,8 @@ function AppRouter() {
           <Route path="/home" component={ErpHome} />
           <Route path="/students" component={ErpStudents} />
           <Route path="/attendance" component={ErpAttendance} />
-          <Route path="/marks" component={ErpMarksModule} />
-          <Route path="/fees" component={ErpFeesModule} />
+          <Route path="/marks" component={ErpMarks} />
+          <Route path="/fees" component={ErpFees} />
           <Route path="/notices" component={ErpNotices} />
           <Route path="/website-settings" component={WebsiteSettingsHub} />
           <Route path="/website-settings/admissions" component={WebsiteAdmissions} />
@@ -102,7 +101,8 @@ function AppRouter() {
           <Route path="/website-settings/app" component={WebsiteAppSettings} />
           <Route path="/profile" component={ErpStudentProfilePage} />
           <Route path="/attendance-view" component={ErpStudentAttendance} />
-          <Route path="/marks-view" component={ErpStudentMarksView} />
+          <Route path="/marks-view" component={ErpStudentMarks} />
+          <Route path="/fees-view" component={ErpStudentFees} />
 
           <Route>
             <Redirect to="/" />

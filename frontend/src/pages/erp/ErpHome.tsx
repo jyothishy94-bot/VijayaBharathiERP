@@ -144,7 +144,7 @@ export default function ErpHome() {
     },
     {
       label: "Fee Ledger",
-      path: "/fees",
+      path: "/fees-view",
       bg: "bg-[#F3E2EE]",
       iconBg: "bg-[#BE185D]",
       icon: IndianRupee,

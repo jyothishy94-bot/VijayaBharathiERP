@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import {
-  Award,
-  IndianRupee,
   User,
   Hash,
   Calendar,
@@ -31,62 +29,6 @@ function useErpAuthGuard() {
   }, [user, setLocation]);
 
   return user;
-}
-
-export function ErpMarksModule() {
-  const user = useErpAuthGuard();
-  if (!user) return null;
-
-  return (
-    <ErpLayout user={user} title="Marks Entry" showBack>
-      <div className="bg-[#F5F7DC] border border-lime-300/80 rounded-2xl p-5 flex items-start gap-3.5">
-        <div className="w-11 h-11 rounded-full bg-[#65A30D] text-white flex items-center justify-center shrink-0">
-          <Award className="w-5 h-5" />
-        </div>
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-[#65A30D]">
-            Phase 3 Module
-          </span>
-          <h2 className="font-serif font-bold text-lg text-slate-900 mt-1.5">
-            LEAP Marks Entry
-          </h2>
-          <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-            Unit test, terminal exam, and IIT Foundation marks entry workspace scheduled for Phase 3.
-          </p>
-        </div>
-      </div>
-    </ErpLayout>
-  );
-}
-
-export function ErpFeesModule() {
-  const user = useErpAuthGuard();
-  if (!user) return null;
-
-  const isParent = user.role === "parent";
-
-  return (
-    <ErpLayout user={user} title="Fee Ledger" showBack>
-      <div className="bg-[#F3E2EE] border border-pink-200/80 rounded-2xl p-5 flex items-start gap-3.5">
-        <div className="w-11 h-11 rounded-full bg-[#BE185D] text-white flex items-center justify-center shrink-0">
-          <IndianRupee className="w-5 h-5" />
-        </div>
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-[#BE185D]">
-            Phase 3 Module
-          </span>
-          <h2 className="font-serif font-bold text-lg text-slate-900 mt-1.5">
-            {isParent ? "Student Fee Ledger" : "School Fee Ledger"}
-          </h2>
-          <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-            {isParent
-              ? `Tuition, transport, and fee receipts for ${user.name} (${user.admissionNo}) will appear here in Phase 3.`
-              : "Tuition, transport, and receipt ledger tracking scheduled for Phase 3."}
-          </p>
-        </div>
-      </div>
-    </ErpLayout>
-  );
 }
 
 export function ErpStudentProfilePage() {
@@ -173,32 +115,6 @@ export function ErpStudentProfilePage() {
           </div>
         </div>
       )}
-    </ErpLayout>
-  );
-}
-
-export function ErpStudentMarksView() {
-  const user = useErpAuthGuard();
-  if (!user) return null;
-
-  return (
-    <ErpLayout user={user} title="View Marks" showBack>
-      <div className="bg-[#E6E8CE] border border-lime-300/80 rounded-2xl p-5 flex items-start gap-3.5">
-        <div className="w-11 h-11 rounded-full bg-[#4D7C0F] text-white flex items-center justify-center shrink-0">
-          <Award className="w-5 h-5" />
-        </div>
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white text-[#4D7C0F]">
-            Phase 3 Progress Card
-          </span>
-          <h2 className="font-serif font-bold text-lg text-slate-900 mt-1.5">
-            Academic Progress Card
-          </h2>
-          <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-            Subject-wise exam marks and grade sheets will appear here once Phase 3 marks entry is enabled.
-          </p>
-        </div>
-      </div>
     </ErpLayout>
   );
 }

@@ -735,23 +735,16 @@ export default function ErpAttendance() {
         </div>
       ) : (
         <div className="space-y-3 pb-4">
-          <div className="bg-[#FDF6EC] border border-amber-200/80 rounded-2xl px-4 py-3 space-y-2">
-            <p className="text-xs font-bold text-[#244B3C]">
+          <div className="bg-[#FDF6EC] border border-amber-200/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#244B3C]">
               {reportData.grade} – Section {reportData.section} (
               {reportData.month === "all" ? "All Time" : reportData.month})
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                {reportData.workingDays} Working Day
-                {reportData.workingDays === 1 ? "" : "s"}
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-white border border-amber-200 text-amber-800 text-[11px] font-bold inline-flex items-center gap-1">
-                <Sun className="w-3.5 h-3.5 text-amber-500" />
-                {reportData.holidaysCount} Holiday
-                {reportData.holidaysCount === 1 ? "" : "s"} Excluded
-              </span>
-            </div>
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-white border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1 shrink-0">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              {reportData.workingDays} Working Day
+              {reportData.workingDays === 1 ? "" : "s"}
+            </span>
           </div>
 
           {reportData.students.map((stu) => (
@@ -808,7 +801,9 @@ export default function ErpAttendance() {
                 <span className="text-rose-600 font-semibold">
                   Absent: {stu.absent}
                 </span>
-                <span className="text-amber-600 font-semibold">Late: {stu.late}</span>
+                <span className="text-amber-600 font-semibold">
+                  Late Comers: {stu.late}
+                </span>
               </div>
             </div>
           ))}

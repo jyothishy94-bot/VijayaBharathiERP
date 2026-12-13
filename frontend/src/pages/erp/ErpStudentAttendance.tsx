@@ -235,14 +235,8 @@ export default function ErpStudentAttendance() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-6">
-                  <span className="text-amber-600">Late</span>
+                  <span className="text-amber-600">Late Comers</span>
                   <span className="font-bold text-amber-600">{activeStats.late}</span>
-                </div>
-                <div className="flex items-center justify-between gap-6">
-                  <span className="text-sky-700">Holidays</span>
-                  <span className="font-bold text-sky-700">
-                    {activeStats.holidays}
-                  </span>
                 </div>
               </div>
             </div>
@@ -285,7 +279,7 @@ export default function ErpStudentAttendance() {
 
               <div className="space-y-1">
                 <div className="flex justify-between text-[11px] font-semibold">
-                  <span className="text-amber-600">Late</span>
+                  <span className="text-amber-600">Late Comers</span>
                   <span className="text-slate-700">
                     {activeStats.late} ({lateWidth}%)
                   </span>

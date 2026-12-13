@@ -2,7 +2,7 @@ import unittest
 import json
 import os
 import shutil
-from app import app, SEATS_FILE, DOCX_FILE, ERP_USERS_TMP_FILE, ERP_STUDENTS_TMP_FILE, ERP_ATTENDANCE_TMP_FILE
+from app import app, SEATS_FILE, DOCX_FILE, ERP_USERS_TMP_FILE, ERP_STUDENTS_TMP_FILE, ERP_ATTENDANCE_TMP_FILE, ERP_FEES_TMP_FILE, ERP_EXAMS_TMP_FILE
 
 class TestBackend(unittest.TestCase):
     def setUp(self):
@@ -34,6 +34,18 @@ class TestBackend(unittest.TestCase):
             with open(ERP_ATTENDANCE_TMP_FILE, "r") as f:
                 self.erp_attendance_backup = f.read()
             os.remove(ERP_ATTENDANCE_TMP_FILE)
+
+        self.erp_fees_backup = None
+        if os.path.exists(ERP_FEES_TMP_FILE):
+            with open(ERP_FEES_TMP_FILE, "r") as f:
+                self.erp_fees_backup = f.read()
+            os.remove(ERP_FEES_TMP_FILE)
+
+        self.erp_exams_backup = None
+        if os.path.exists(ERP_EXAMS_TMP_FILE):
+            with open(ERP_EXAMS_TMP_FILE, "r") as f:
+                self.erp_exams_backup = f.read()
+            os.remove(ERP_EXAMS_TMP_FILE)
 
         # Backup Admissions_2026.docx if it exists
         self.docx_backup = False
@@ -78,6 +90,18 @@ class TestBackend(unittest.TestCase):
                 f.write(self.erp_attendance_backup)
         elif os.path.exists(ERP_ATTENDANCE_TMP_FILE):
             os.remove(ERP_ATTENDANCE_TMP_FILE)
+
+        if self.erp_fees_backup is not None:
+            with open(ERP_FEES_TMP_FILE, "w") as f:
+                f.write(self.erp_fees_backup)
+        elif os.path.exists(ERP_FEES_TMP_FILE):
+            os.remove(ERP_FEES_TMP_FILE)
+
+        if self.erp_exams_backup is not None:
+            with open(ERP_EXAMS_TMP_FILE, "w") as f:
+                f.write(self.erp_exams_backup)
+        elif os.path.exists(ERP_EXAMS_TMP_FILE):
+            os.remove(ERP_EXAMS_TMP_FILE)
 
         if os.path.exists(DOCX_FILE):
             os.remove(DOCX_FILE)
@@ -380,6 +404,96 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(stu_att_data["month"]["percentage"], 50.0)
             self.assertEqual(len(stu_att_data["recentLogs"]), 3)
             self.assertEqual(stu_att_data["recentLogs"][0]["status"], "Holiday")
+
+            # 7. Smart Admission ID normalization (VBHS_9001 + MM/DD/YYYY DOB)
+            norm_parent = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "parent",
+                    "admissionNo": "VBHS_9001",
+                    "birthDate": "06/15/2014",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(norm_parent.status_code, 200)
+
+            # 8. Phase 3 Fee Ledger & Printable Receipts (erp_fees)
+            fee_struct = self.app.post(
+                "/api/erp/fees/structure",
+                data=json.dumps({
+                    "admissionNo": "VBHS-9001",
+                    "totalFee": 20000,
+                    "concession": 2000,
+                }),
+                headers={"X-ERP-Token": staff_token},
+                content_type="application/json",
+            )
+            self.assertEqual(fee_struct.status_code, 200)
+            self.assertEqual(json.loads(fee_struct.data)["updatedCount"], 1)
+
+            fee_pay = self.app.post(
+                "/api/erp/fees/payment",
+                data=json.dumps({
+                    "admissionNo": "VBHS-9001",
+                    "amount": 5000,
+                    "feeHead": "Tuition Fee",
+                    "paymentMode": "UPI",
+                    "date": "2026-12-13",
+                    "remarks": "Term 1",
+                }),
+                headers={"X-ERP-Token": staff_token},
+                content_type="application/json",
+            )
+            self.assertEqual(fee_pay.status_code, 201)
+            pay_data = json.loads(fee_pay.data)
+            self.assertTrue(pay_data["payment"]["receiptNo"].startswith("VBHS-RCP-"))
+            self.assertEqual(pay_data["ledger"]["balanceDue"], 13000.0)
+
+            stu_fee = self.app.get(
+                "/api/erp/fees/student/VBHS-9001",
+                headers={"X-ERP-Token": parent_token},
+            )
+            self.assertEqual(stu_fee.status_code, 200)
+            self.assertEqual(json.loads(stu_fee.data)["paidAmount"], 5000.0)
+
+            forbidden_fee = self.app.get(
+                "/api/erp/fees/student/VBHS-9999",
+                headers={"X-ERP-Token": parent_token},
+            )
+            self.assertEqual(forbidden_fee.status_code, 403)
+
+            # 9. Phase 3 LEAP Exam Marks & Progress Card (erp_exams)
+            marks_save = self.app.post(
+                "/api/erp/exams/marks",
+                data=json.dumps({
+                    "examName": "FA-1",
+                    "grade": "Class 6",
+                    "section": "B",
+                    "subject": "Mathematics",
+                    "maxMarks": 20,
+                    "entries": [{"admissionNo": "VBHS-9001", "score": 19, "absent": False}],
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(marks_save.status_code, 200)
+            self.assertEqual(json.loads(marks_save.data)["savedCount"], 1)
+
+            prog_res = self.app.get(
+                "/api/erp/exams/progress/VBHS-9001",
+                headers={"X-ERP-Token": parent_token},
+            )
+            self.assertEqual(prog_res.status_code, 200)
+            prog_data = json.loads(prog_res.data)
+            self.assertEqual(prog_data["selectedExam"], "FA-1")
+            self.assertEqual(prog_data["exams"][0]["overallGrade"], "A1")
+            self.assertEqual(prog_data["exams"][0]["resultStatus"], "PASS")
+
+            forbidden_prog = self.app.get(
+                "/api/erp/exams/progress/VBHS-9999",
+                headers={"X-ERP-Token": parent_token},
+            )
+            self.assertEqual(forbidden_prog.status_code, 403)
         finally:
             app_module.ADMIN_PASSWORD = orig_pw
             app_module._erp_seeded_done = orig_seeded

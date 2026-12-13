@@ -423,3 +423,253 @@ export async function fetchStudentAttendance(
   }
   return response.json();
 }
+
+// --- Phase 3A: Fee Ledger & Printable Digital Receipts ---
+
+export interface ErpFeePayment {
+  receiptNo: string;
+  date: string;
+  amount: number;
+  feeHead: string;
+  paymentMode: string;
+  remarks: string;
+  recordedBy: string;
+  recordedAt: string;
+}
+
+export interface ErpStudentFeeLedger {
+  admissionNo: string;
+  rollNo: string;
+  studentName: string;
+  grade: string;
+  section: string;
+  guardianName: string;
+  totalFee: number;
+  concession: number;
+  paidAmount: number;
+  balanceDue: number;
+  payments: ErpFeePayment[];
+  updatedAt?: string;
+}
+
+export interface ErpClassFeesResponse {
+  students: ErpStudentFeeLedger[];
+  totals: {
+    totalExpected: number;
+    totalCollected: number;
+    totalPending: number;
+  };
+}
+
+export interface ErpStudentFeesResponse {
+  student: {
+    admissionNo: string;
+    studentName: string;
+    grade: string;
+    section: string;
+    rollNo: string;
+    guardianName: string;
+  };
+  totalFee: number;
+  concession: number;
+  paidAmount: number;
+  balanceDue: number;
+  payments: ErpFeePayment[];
+}
+
+export async function fetchClassFees(
+  grade?: string,
+  section?: string,
+  q?: string
+): Promise<ErpClassFeesResponse> {
+  const qs = new URLSearchParams({ _t: String(Date.now()) });
+  if (grade && grade !== "All") qs.set("grade", grade);
+  if (section && section !== "All") qs.set("section", section);
+  if (q && q.trim()) qs.set("q", q.trim());
+
+  const response = await fetch(getBackendUrl(`/api/erp/fees?${qs.toString()}`), {
+    method: "GET",
+    headers: getErpAuthHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load fee ledgers."));
+  }
+  return response.json();
+}
+
+export async function saveFeeStructure(payload: {
+  admissionNo?: string;
+  grade?: string;
+  section?: string;
+  applyToClass?: boolean;
+  totalFee: number;
+  concession: number;
+}): Promise<{ ok: boolean; updatedCount: number }> {
+  const response = await fetch(getBackendUrl("/api/erp/fees/structure"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to save fee structure."));
+  }
+  return response.json();
+}
+
+export async function recordFeePayment(payload: {
+  admissionNo: string;
+  amount: number;
+  feeHead: string;
+  paymentMode: string;
+  date: string;
+  remarks?: string;
+}): Promise<{ ok: boolean; payment: ErpFeePayment; ledger: ErpStudentFeeLedger }> {
+  const response = await fetch(getBackendUrl("/api/erp/fees/payment"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to record fee payment."));
+  }
+  return response.json();
+}
+
+export async function fetchStudentFees(
+  admissionNo: string
+): Promise<ErpStudentFeesResponse> {
+  const response = await fetch(
+    getBackendUrl(`/api/erp/fees/student/${encodeURIComponent(admissionNo)}?_t=${Date.now()}`),
+    {
+      method: "GET",
+      headers: getErpAuthHeaders(),
+      cache: "no-store",
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load student fees."));
+  }
+  return response.json();
+}
+
+// --- Phase 3B: LEAP-Style Exam Marks & Student Progress Card ---
+
+export interface ErpSubjectMarkStudent {
+  admissionNo: string;
+  rollNo: string;
+  studentName: string;
+  score: number | null;
+  absent: boolean;
+}
+
+export interface ErpSubjectMarksResponse {
+  examName: string;
+  grade: string;
+  section: string;
+  subject: string;
+  maxMarks: number;
+  alreadyEntered: boolean;
+  enteredByName: string;
+  updatedAt: string;
+  students: ErpSubjectMarkStudent[];
+}
+
+export interface ErpProgressSubjectRow {
+  subject: string;
+  maxMarks: number;
+  score: number | null;
+  absent: boolean;
+  percentage: number;
+  grade: string;
+  passed: boolean;
+}
+
+export interface ErpProgressExamCard {
+  examName: string;
+  subjects: ErpProgressSubjectRow[];
+  totalObtained: number;
+  totalMax: number;
+  percentage: number;
+  overallGrade: string;
+  resultStatus: "PASS" | "NEEDS IMPROVEMENT" | "PENDING";
+}
+
+export interface ErpStudentProgressResponse {
+  student: {
+    admissionNo: string;
+    studentName: string;
+    grade: string;
+    section: string;
+    rollNo: string;
+    guardianName: string;
+  };
+  selectedExam: string;
+  availableExams: string[];
+  exams: ErpProgressExamCard[];
+}
+
+export async function fetchSubjectMarks(
+  examName: string,
+  grade: string,
+  section: string,
+  subject: string
+): Promise<ErpSubjectMarksResponse> {
+  const qs = new URLSearchParams({
+    examName,
+    grade,
+    section,
+    subject,
+    _t: String(Date.now()),
+  });
+  const response = await fetch(getBackendUrl(`/api/erp/exams/marks?${qs.toString()}`), {
+    method: "GET",
+    headers: getErpAuthHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load subject marks."));
+  }
+  return response.json();
+}
+
+export async function saveSubjectMarks(payload: {
+  examName: string;
+  grade: string;
+  section: string;
+  subject: string;
+  maxMarks: number;
+  entries: Array<{ admissionNo: string; score: number | null; absent: boolean }>;
+}): Promise<{ ok: boolean; savedCount: number }> {
+  const response = await fetch(getBackendUrl("/api/erp/exams/marks"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to save subject marks."));
+  }
+  return response.json();
+}
+
+export async function fetchStudentProgressCard(
+  admissionNo: string,
+  examName?: string
+): Promise<ErpStudentProgressResponse> {
+  const qs = new URLSearchParams({ _t: String(Date.now()) });
+  if (examName) qs.set("examName", examName);
+  const response = await fetch(
+    getBackendUrl(
+      `/api/erp/exams/progress/${encodeURIComponent(admissionNo)}?${qs.toString()}`
+    ),
+    {
+      method: "GET",
+      headers: getErpAuthHeaders(),
+      cache: "no-store",
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load progress card."));
+  }
+  return response.json();
+}
