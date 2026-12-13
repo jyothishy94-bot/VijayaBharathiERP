@@ -344,6 +344,17 @@ export async function getAdminAuthHeaders(): Promise<Record<string, string>> {
     headers["X-Admin-Password"] = storedPassword;
   }
 
+  if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+    try {
+      const erpToken = (localStorage.getItem("vbhs_erp_token") || "").trim();
+      if (erpToken) {
+        headers["X-ERP-Token"] = erpToken;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }
+
   return headers;
 }
 

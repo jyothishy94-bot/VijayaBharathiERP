@@ -39,7 +39,13 @@ import ErpStudentLogin from "@/pages/erp/ErpStudentLogin";
 import ErpDepartmentLogin from "@/pages/erp/ErpDepartmentLogin";
 import ErpHome from "@/pages/erp/ErpHome";
 import ErpStudents from "@/pages/erp/ErpStudents";
-import ErpStaff from "@/pages/erp/ErpStaff";
+import ErpNotices from "@/pages/erp/ErpNotices";
+import WebsiteSettingsHub from "@/pages/erp/website/WebsiteSettingsHub";
+import WebsiteAdmissions from "@/pages/erp/website/WebsiteAdmissions";
+import WebsiteSeats from "@/pages/erp/website/WebsiteSeats";
+import WebsiteMessagesPage from "@/pages/erp/website/WebsiteMessagesPage";
+import WebsiteChatSettings from "@/pages/erp/website/WebsiteChatSettings";
+import WebsiteAppSettings from "@/pages/erp/website/WebsiteAppSettings";
 import {
   ErpAttendanceModule,
   ErpFeesModule,
@@ -75,7 +81,7 @@ function AppRouter() {
   const handleBootComplete = useCallback(() => setBootDone(true), []);
 
   if (isNative) {
-    // Native Android APK Routing Scheme: BootSplash -> LEAP Role Select / Login / Dashboards + School Admin
+    // Native Android APK Routing Scheme: BootSplash -> LEAP Role Select / Login / Dashboards + Light-Theme Website Settings
     return (
       <>
         {!bootDone && <AppBootSplash onComplete={handleBootComplete} />}
@@ -85,63 +91,20 @@ function AppRouter() {
           <Route path="/login/department" component={ErpDepartmentLogin} />
           <Route path="/home" component={ErpHome} />
           <Route path="/students" component={ErpStudents} />
-          <Route path="/staff" component={ErpStaff} />
           <Route path="/attendance" component={ErpAttendanceModule} />
           <Route path="/marks" component={ErpMarksModule} />
           <Route path="/fees" component={ErpFeesModule} />
+          <Route path="/notices" component={ErpNotices} />
+          <Route path="/website-settings" component={WebsiteSettingsHub} />
+          <Route path="/website-settings/admissions" component={WebsiteAdmissions} />
+          <Route path="/website-settings/seats" component={WebsiteSeats} />
+          <Route path="/website-settings/messages" component={WebsiteMessagesPage} />
+          <Route path="/website-settings/chat" component={WebsiteChatSettings} />
+          <Route path="/website-settings/app" component={WebsiteAppSettings} />
           <Route path="/profile" component={ErpStudentProfilePage} />
           <Route path="/attendance-view" component={ErpStudentAttendanceView} />
           <Route path="/marks-view" component={ErpStudentMarksView} />
           <Route path="/notices-fees" component={ErpStudentNoticesFees} />
-
-          {/* Existing School Admin APK Subroutes */}
-          <Route path="/admin">
-            <AdminLayout>
-              <Dashboard />
-            </AdminLayout>
-          </Route>
-          <Route path="/admin/seats">
-            <AdminLayout>
-              <SeatController />
-            </AdminLayout>
-          </Route>
-          <Route path="/admin/messages">
-            <AdminLayout>
-              <WebsiteMessages />
-            </AdminLayout>
-          </Route>
-          <Route path="/admin/notices">
-            <AdminLayout>
-              <WebsiteMessages initialTab="notices" />
-            </AdminLayout>
-          </Route>
-          <Route path="/admin/chat-settings">
-            <AdminLayout>
-              <ChatSettings />
-            </AdminLayout>
-          </Route>
-          <Route path="/admin/settings">
-            <AdminLayout>
-              <AppSettings />
-            </AdminLayout>
-          </Route>
-
-          {/* Compatibility Redirects */}
-          <Route path="/seats">
-            <Redirect to="/admin/seats" />
-          </Route>
-          <Route path="/messages">
-            <Redirect to="/admin/messages" />
-          </Route>
-          <Route path="/notices">
-            <Redirect to="/admin/notices" />
-          </Route>
-          <Route path="/chat-settings">
-            <Redirect to="/admin/chat-settings" />
-          </Route>
-          <Route path="/settings">
-            <Redirect to="/admin/settings" />
-          </Route>
 
           <Route>
             <Redirect to="/" />

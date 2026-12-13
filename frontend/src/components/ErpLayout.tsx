@@ -8,6 +8,7 @@ interface ErpLayoutProps {
   user: ErpUser;
   title?: string;
   showBack?: boolean;
+  backTo?: string;
   noticeCount?: number;
   children: React.ReactNode;
 }
@@ -16,6 +17,7 @@ export function ErpLayout({
   user,
   title,
   showBack = false,
+  backTo = "/home",
   noticeCount = 0,
   children,
 }: ErpLayoutProps) {
@@ -28,11 +30,7 @@ export function ErpLayout({
   };
 
   const handleBellClick = () => {
-    if (user.role === "parent") {
-      setLocation("/notices-fees");
-    } else {
-      setLocation("/admin/notices");
-    }
+    setLocation("/notices");
   };
 
   return (
@@ -44,9 +42,9 @@ export function ErpLayout({
             {(showBack || !isHome) && (
               <button
                 type="button"
-                onClick={() => setLocation("/home")}
+                onClick={() => setLocation(backTo)}
                 className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 transition-colors"
-                aria-label="Back to home"
+                aria-label="Go back"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>

@@ -5,8 +5,7 @@ import {
   CalendarCheck,
   Award,
   IndianRupee,
-  UserCog,
-  Shield,
+  Globe,
   User,
   ChevronRight,
   Bell,
@@ -78,10 +77,10 @@ export default function ErpHome() {
 
   const departmentTiles = [
     {
-      label: "Student Directory",
+      label: "Students",
       path: "/students",
-      bg: "bg-[#E3ECFA]",
-      iconBg: "bg-[#1d4ed8]",
+      bg: "bg-[#FFF5EB]",
+      iconBg: "bg-[#EA580C]",
       icon: Users,
     },
     {
@@ -106,18 +105,18 @@ export default function ErpHome() {
       icon: IndianRupee,
     },
     {
-      label: "Staff & Users",
-      path: "/staff",
-      bg: "bg-[#F3E8F7]",
-      iconBg: "bg-[#9333EA]",
-      icon: UserCog,
+      label: "Notices",
+      path: "/notices",
+      bg: "bg-[#E3F2FD]",
+      iconBg: "bg-[#0284C7]",
+      icon: Bell,
     },
     {
-      label: "School Admin",
-      path: "/admin",
+      label: "Website Settings",
+      path: "/website-settings",
       bg: "bg-[#E6EBD8]",
       iconBg: "bg-[#244B3C]",
-      icon: Shield,
+      icon: Globe,
     },
   ];
 

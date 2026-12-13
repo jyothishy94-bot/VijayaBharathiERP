@@ -158,47 +158,59 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(staff_res.status_code, 200)
             staff_token = json.loads(staff_res.data)["token"]
 
-            # 2. Directory starts empty (0 dummy students) & only principal in staff list
+            # 2. Directory starts empty (0 dummy students) & /api/erp/staff endpoint is removed
             empty_res = self.app.get("/api/erp/students", headers={"X-ERP-Token": staff_token})
             self.assertEqual(empty_res.status_code, 200)
             self.assertEqual(len(json.loads(empty_res.data)["students"]), 0)
 
-            list_staff = self.app.get("/api/erp/staff", headers={"X-ERP-Token": staff_token})
-            self.assertEqual(list_staff.status_code, 200)
-            staff_items = json.loads(list_staff.data)["staff"]
-            self.assertEqual(len(staff_items), 1)
-            self.assertEqual(staff_items[0]["username"], "principal")
+            removed_staff = self.app.get("/api/erp/staff", headers={"X-ERP-Token": staff_token})
+            self.assertEqual(removed_staff.status_code, 404)
 
-            # 3. Principal creates, updates, authenticates, and deletes a real teacher account
-            create_t = self.app.post(
-                "/api/erp/staff",
-                data=json.dumps({
-                    "username": "lakshmi_9d",
-                    "password": "RealPass@9D",
-                    "name": "S. Lakshmi Devi",
-                    "role": "teacher",
-                    "assignedGrade": "Class 9",
-                    "assignedSection": "D",
-                }),
-                headers={"X-ERP-Token": staff_token},
-                content_type="application/json",
-            )
-            self.assertEqual(create_t.status_code, 201)
-
+            # 3. Hardcoded teacher1 login & seamless Principal token auth for Website Settings & Notices
             t_login = self.app.post(
                 "/api/erp/login",
                 data=json.dumps({
                     "loginType": "staff",
-                    "username": "lakshmi_9d",
-                    "password": "RealPass@9D",
+                    "username": "teacher1",
+                    "password": app_module.HARDCODED_ERP_STAFF["teacher1"]["password"],
                 }),
                 content_type="application/json",
             )
             self.assertEqual(t_login.status_code, 200)
-            self.assertEqual(json.loads(t_login.data)["user"]["assignedSection"], "D")
+            t_data = json.loads(t_login.data)
+            self.assertEqual(t_data["user"]["assignedGrade"], "Class 9")
+            self.assertEqual(t_data["user"]["assignedSection"], "D")
+            teacher_token = t_data["token"]
 
-            del_prin = self.app.delete("/api/erp/staff/principal", headers={"X-ERP-Token": staff_token})
-            self.assertEqual(del_prin.status_code, 400)
+            # Principal ERP token authorizes admin website settings endpoints without X-Admin-Password
+            admin_msgs = self.app.get("/api/admin/messages", headers={"X-ERP-Token": staff_token})
+            self.assertEqual(admin_msgs.status_code, 200)
+
+            admin_cfg = self.app.get("/api/admin/settings", headers={"X-ERP-Token": staff_token})
+            self.assertEqual(admin_cfg.status_code, 200)
+
+            # Teacher ERP token cannot access admin website settings endpoints
+            teacher_admin = self.app.get("/api/admin/messages", headers={"X-ERP-Token": teacher_token})
+            self.assertEqual(teacher_admin.status_code, 401)
+
+            # Teacher ERP token can post & delete notices
+            post_notice = self.app.post(
+                "/api/notices",
+                data=json.dumps({
+                    "title": "Unit Test Circular",
+                    "description": "Class 9D test circular",
+                    "category": "CIRCULAR",
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(post_notice.status_code, 201)
+            created_notice_id = json.loads(post_notice.data)["notice"]["id"]
+            del_notice = self.app.delete(
+                f"/api/notices/{created_notice_id}",
+                headers={"X-ERP-Token": staff_token},
+            )
+            self.assertEqual(del_notice.status_code, 200)
 
             # 4. Bulk CSV import creates real student
             bulk_res = self.app.post(

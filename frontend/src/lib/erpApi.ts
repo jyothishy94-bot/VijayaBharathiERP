@@ -12,18 +12,6 @@ export interface ErpUser {
   admissionNo: string;
 }
 
-export interface ErpStaffMember {
-  id?: string;
-  username: string;
-  role: "principal" | "teacher";
-  name: string;
-  title: string;
-  assignedGrade: string;
-  assignedSection: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
 export interface ErpStudent {
   id?: string;
   admissionNo: string;
@@ -270,75 +258,4 @@ export async function bulkImportErpStudents(
     throw new Error(await parseError(response, "Bulk CSV import failed."));
   }
   return response.json();
-}
-
-export async function fetchErpStaff(): Promise<ErpStaffMember[]> {
-  const response = await fetch(getBackendUrl("/api/erp/staff"), {
-    method: "GET",
-    headers: getErpAuthHeaders(),
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load staff accounts."));
-  }
-  const data = await response.json();
-  return (data.staff || []) as ErpStaffMember[];
-}
-
-export async function createErpStaff(payload: {
-  username: string;
-  password: string;
-  name: string;
-  title?: string;
-  role: "principal" | "teacher";
-  assignedGrade?: string;
-  assignedSection?: string;
-}): Promise<ErpStaffMember> {
-  const response = await fetch(getBackendUrl("/api/erp/staff"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to create staff account."));
-  }
-  const data = await response.json();
-  return data.staff as ErpStaffMember;
-}
-
-export async function updateErpStaff(
-  username: string,
-  payload: {
-    name?: string;
-    title?: string;
-    role?: "principal" | "teacher";
-    assignedGrade?: string;
-    assignedSection?: string;
-    password?: string;
-  }
-): Promise<ErpStaffMember> {
-  const response = await fetch(getBackendUrl(`/api/erp/staff/${encodeURIComponent(username)}`), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to update staff account."));
-  }
-  const data = await response.json();
-  return data.staff as ErpStaffMember;
-}
-
-export async function deleteErpStaff(username: string): Promise<void> {
-  const response = await fetch(getBackendUrl(`/api/erp/staff/${encodeURIComponent(username)}`), {
-    method: "DELETE",
-    headers: getErpAuthHeaders(),
-  });
-
-  if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to delete staff account."));
-  }
 }
