@@ -1,11 +1,10 @@
 import React, { useState } from "react";
 import { motion } from "framer-motion";
-import { MapPin, Phone, Mail, Send, Loader2, Navigation, ExternalLink } from "lucide-react";
+import { MapPin, Phone, Mail, Send, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { CAMPUS_LOCATION } from "@/lib/campusLocation";
 import { submitContactMessage } from "@/lib/firebase";
 
 export default function Contact() {
@@ -96,29 +95,21 @@ export default function Contact() {
                   <div className="h-12 w-12 rounded-full bg-blue-50 flex items-center justify-center text-primary shrink-0">
                     <MapPin className="h-6 w-6" />
                   </div>
-                  <div className="space-y-2.5 min-w-0">
-                    <h3 className="font-bold text-lg text-gray-900">Campus Address</h3>
+                  <div>
+                    <h3 className="font-bold text-lg text-gray-900 mb-1">Campus Address</h3>
                     <p className="text-gray-600 leading-relaxed">
-                      {CAMPUS_LOCATION.name},<br />
-                      {CAMPUS_LOCATION.address}
+                      Vijaya Bharathi School,<br />
+                      Madanapalle, Annamayya District,<br />
+                      Andhra Pradesh, India
                     </p>
-                    <div className="inline-flex flex-wrap items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700">
-                      <span className="font-semibold text-primary">{CAMPUS_LOCATION.dmsCoords}</span>
-                      <span className="text-slate-400">•</span>
-                      <span>{CAMPUS_LOCATION.decimalCoords}</span>
-                    </div>
-                    <div>
-                      <a
-                        href={CAMPUS_LOCATION.directionsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-sm transition-colors"
-                      >
-                        <Navigation className="h-3.5 w-3.5" />
-                        <span>Get Directions</span>
-                        <ExternalLink className="h-3.5 w-3.5 opacity-80" />
-                      </a>
-                    </div>
+                    <a
+                      href="https://www.google.com/maps/search/?api=1&query=13.5503,78.5029"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline mt-2"
+                    >
+                      Open in Google Maps (13.5503° N, 78.5029° E)
+                    </a>
                   </div>
                 </div>
 
@@ -145,35 +136,18 @@ export default function Contact() {
               </div>
 
               {/* Google Maps Embed */}
-              <div className="rounded-2xl overflow-hidden border border-gray-200 shadow-sm bg-white">
+              <div className="rounded-2xl overflow-hidden border border-gray-200 shadow-sm">
                 <iframe
-                  src={CAMPUS_LOCATION.embedUrl}
+                  src="https://maps.google.com/maps?q=13.5503,78.5029&hl=en&z=17&output=embed"
                   width="100%"
                   height="450"
                   style={{ border: 0 }}
                   allowFullScreen
                   loading="lazy"
                   referrerPolicy="no-referrer-when-downgrade"
-                  title={`${CAMPUS_LOCATION.name} - ${CAMPUS_LOCATION.address}`}
+                  title="Vijaya Bharathi School Location (13.5503° N, 78.5029° E)"
                   data-testid="map-embed"
                 />
-                <div className="p-4 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
-                  <div className="space-y-1">
-                    <p className="text-xs font-bold text-gray-900">{CAMPUS_LOCATION.address}</p>
-                    <p className="text-[11px] font-mono text-gray-600">
-                      {CAMPUS_LOCATION.dmsCoords} • {CAMPUS_LOCATION.decimalCoords}
-                    </p>
-                  </div>
-                  <a
-                    href={CAMPUS_LOCATION.directionsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-primary text-xs font-bold border border-blue-200 shrink-0 transition-colors"
-                  >
-                    <Navigation className="h-3.5 w-3.5" />
-                    <span>Get Directions</span>
-                  </a>
-                </div>
               </div>
             </motion.div>
 
