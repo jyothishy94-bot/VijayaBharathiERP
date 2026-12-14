@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Download, Printer, X, CheckCircle2, Loader2 } from "lucide-react";
+import { Download, Printer, X, CheckCircle2, Loader2, Pencil, Trash2 } from "lucide-react";
 import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
 import { ErpFeePayment } from "@/lib/erpApi";
 import { downloadFeeReceiptPdf } from "@/lib/pdfGenerator";
@@ -23,6 +23,9 @@ interface FeeReceiptModalProps {
   concession: number;
   paidAmount: number;
   balanceDue: number;
+  canEditReceipts?: boolean;
+  onEditReceipt?: (payment: ErpFeePayment) => void;
+  onDeleteReceipt?: (payment: ErpFeePayment) => void;
 }
 
 function formatINR(val: number): string {
@@ -41,6 +44,9 @@ export function FeeReceiptModal({
   concession,
   paidAmount,
   balanceDue,
+  canEditReceipts = false,
+  onEditReceipt,
+  onDeleteReceipt,
 }: FeeReceiptModalProps) {
   const { toast } = useToast();
   const [isExporting, setIsExporting] = useState(false);
@@ -249,29 +255,55 @@ export function FeeReceiptModal({
         </div>
 
         {/* Print & Download Controls */}
-        <div className="p-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row gap-2 print:hidden">
-          <button
-            type="button"
-            disabled={isExporting}
-            onClick={handleDownloadPdf}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
-          >
-            {isExporting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
-            <span>Download PDF Receipt</span>
-          </button>
-          <button
-            type="button"
-            disabled={isExporting}
-            onClick={handleDownloadPdf}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-[#FDF6EC] border border-amber-300 text-[#244B3C] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-amber-50 disabled:opacity-60"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Print / Share PDF</span>
-          </button>
+        <div className="p-4 bg-white border-t border-slate-200 space-y-2 print:hidden">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={handleDownloadPdf}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+            >
+              {isExporting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Download PDF Receipt</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={handleDownloadPdf}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-[#FDF6EC] border border-amber-300 text-[#244B3C] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-amber-50 disabled:opacity-60"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Print / Share PDF</span>
+            </button>
+          </div>
+          {canEditReceipts && (onEditReceipt || onDeleteReceipt) && (
+            <div className="flex gap-2">
+              {onEditReceipt && (
+                <button
+                  type="button"
+                  onClick={() => onEditReceipt(payment)}
+                  className="flex-1 py-2 px-3 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-slate-50"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[#244B3C]" />
+                  <span>Edit Receipt</span>
+                </button>
+              )}
+              {onDeleteReceipt && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteReceipt(payment)}
+                  className="flex-1 py-2 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-rose-100"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Receipt</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -293,7 +293,11 @@ export async function fetchSampleStudentsXlsxBase64(): Promise<string> {
     throw new Error(await parseError(response, "Failed to generate sample Excel template."));
   }
   const buffer = await response.arrayBuffer();
-  return bytesToBase64(new Uint8Array(buffer));
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+    throw new Error("Invalid Excel file payload received from server.");
+  }
+  return bytesToBase64(bytes);
 }
 
 export type AttendanceStatus = "Present" | "Absent";
@@ -471,6 +475,8 @@ export interface ErpFeePayment {
   remarks: string;
   recordedBy: string;
   recordedAt: string;
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export interface ErpStudentFeeLedger {
@@ -568,6 +574,52 @@ export async function recordFeePayment(payload: {
   });
   if (!response.ok) {
     throw new Error(await parseError(response, "Failed to record fee payment."));
+  }
+  return response.json();
+}
+
+export async function updateFeePayment(
+  admissionNo: string,
+  receiptNo: string,
+  payload: {
+    amount: number;
+    feeHead: string;
+    paymentMode: string;
+    date: string;
+    remarks?: string;
+  }
+): Promise<{ ok: boolean; payment: ErpFeePayment; ledger: ErpStudentFeeLedger }> {
+  const response = await fetch(
+    getBackendUrl(
+      `/api/erp/fees/payment/${encodeURIComponent(admissionNo)}/${encodeURIComponent(receiptNo)}`
+    ),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to update fee receipt."));
+  }
+  return response.json();
+}
+
+export async function deleteFeePayment(
+  admissionNo: string,
+  receiptNo: string
+): Promise<{ ok: boolean; ledger: ErpStudentFeeLedger }> {
+  const response = await fetch(
+    getBackendUrl(
+      `/api/erp/fees/payment/${encodeURIComponent(admissionNo)}/${encodeURIComponent(receiptNo)}`
+    ),
+    {
+      method: "DELETE",
+      headers: getErpAuthHeaders(),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to delete fee receipt."));
   }
   return response.json();
 }

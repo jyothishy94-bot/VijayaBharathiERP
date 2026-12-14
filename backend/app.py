@@ -3197,27 +3197,64 @@ def _strip_xml_ns(tag):
 def _parse_xlsx_bytes(raw_bytes):
     with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
         names = set(zf.namelist())
+        names_lower = {n.lower(): n for n in names}
+
         shared_strings = []
-        if "xl/sharedStrings.xml" in names:
-            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+        ss_name = names_lower.get("xl/sharedstrings.xml")
+        if ss_name:
+            ss_root = ET.fromstring(zf.read(ss_name))
             for si in ss_root:
                 if _strip_xml_ns(si.tag) != "si":
                     continue
                 parts = []
-                for elem in si.iter():
-                    if _strip_xml_ns(elem.tag) == "t" and elem.text:
-                        parts.append(elem.text)
+                for child in si:
+                    ctag = _strip_xml_ns(child.tag)
+                    if ctag == "t" and child.text:
+                        parts.append(child.text)
+                    elif ctag == "r":
+                        for sub in child:
+                            if _strip_xml_ns(sub.tag) == "t" and sub.text:
+                                parts.append(sub.text)
                 shared_strings.append("".join(parts))
 
         sheet_path = None
-        if "xl/worksheets/sheet1.xml" in names:
-            sheet_path = "xl/worksheets/sheet1.xml"
-        else:
-            candidates = sorted(
-                n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
-            )
-            if candidates:
-                sheet_path = candidates[0]
+        # Resolve primary worksheet via workbook.xml + workbook.xml.rels when available
+        wb_name = names_lower.get("xl/workbook.xml")
+        wb_rels_name = names_lower.get("xl/_rels/workbook.xml.rels")
+        if wb_name and wb_rels_name:
+            try:
+                wb_root = ET.fromstring(zf.read(wb_name))
+                rel_root = ET.fromstring(zf.read(wb_rels_name))
+                rel_map = {}
+                for rel in rel_root:
+                    if _strip_xml_ns(rel.tag) == "Relationship":
+                        rid = rel.attrib.get("Id", "")
+                        target = rel.attrib.get("Target", "").lstrip("/")
+                        if rid and target:
+                            full_target = target if target.startswith("xl/") else f"xl/{target}"
+                            rel_map[rid] = full_target
+                for elem in wb_root.iter():
+                    if _strip_xml_ns(elem.tag) == "sheet":
+                        rid = next(
+                            (v for k, v in elem.attrib.items() if k == "r:id" or k.endswith("}id")),
+                            "",
+                        )
+                        mapped = rel_map.get(rid)
+                        if mapped and mapped.lower() in names_lower:
+                            sheet_path = names_lower[mapped.lower()]
+                            break
+            except Exception:
+                sheet_path = None
+
+        if not sheet_path:
+            if "xl/worksheets/sheet1.xml" in names_lower:
+                sheet_path = names_lower["xl/worksheets/sheet1.xml"]
+            else:
+                candidates = sorted(
+                    n for n in names if n.lower().startswith("xl/worksheets/sheet") and n.lower().endswith(".xml")
+                )
+                if candidates:
+                    sheet_path = candidates[0]
         if not sheet_path:
             raise ValueError("No worksheet found in Excel file.")
 
@@ -3253,6 +3290,8 @@ def _parse_xlsx_bytes(raw_bytes):
                             val_text = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else ""
                         except ValueError:
                             val_text = raw_v
+                    elif cell_type == "b":
+                        val_text = "TRUE" if raw_v == "1" else "FALSE"
                     else:
                         val_text = raw_v
                 row_cells[col_idx] = val_text
@@ -3287,34 +3326,88 @@ def _build_sample_students_xlsx():
         "Phone",
         "Address",
     ]
-    sample_row = [
-        "VBHS-2601",
-        "01",
-        "Aarav Sharma",
-        "Class 9",
-        "A",
-        "General",
-        "Male",
-        "2013-05-14",
-        "Rajesh Sharma",
-        "9876543210",
-        "Madanapalle",
+    sample_rows = [
+        [
+            "VBHS-2601",
+            "1",
+            "Aarav Kumar",
+            "Class 9",
+            "D",
+            "IIT Foundation",
+            "Male",
+            "2012-04-15",
+            "Ramesh Kumar",
+            "9876543210",
+            "Madanapalle",
+        ],
+        [
+            "VBHS-2602",
+            "2",
+            "Ananya Reddy",
+            "Class 8",
+            "A",
+            "General",
+            "Female",
+            "2013-08-22",
+            "Suresh Reddy",
+            "9876543211",
+            "Madanapalle",
+        ],
     ]
+    all_rows = [headers] + sample_rows
+    col_widths = [16, 10, 22, 12, 10, 18, 10, 14, 20, 15, 18]
+    cols_xml = "".join(
+        f'<col min="{idx}" max="{idx}" width="{width}" customWidth="1"/>'
+        for idx, width in enumerate(col_widths, start=1)
+    )
+
     rows_xml = []
-    for r_idx, row_vals in enumerate([headers, sample_row], start=1):
+    for r_idx, row_vals in enumerate(all_rows, start=1):
+        style_idx = "1" if r_idx == 1 else "0"
         cells_xml = []
         for c_idx, val in enumerate(row_vals):
             ref = f"{_xlsx_col_letter(c_idx)}{r_idx}"
             cells_xml.append(
-                f'<c r="{ref}" t="inlineStr"><is><t>{xml_escape(str(val))}</t></is></c>'
+                f'<c r="{ref}" s="{style_idx}" t="inlineStr"><is><t xml:space="preserve">{xml_escape(str(val))}</t></is></c>'
             )
-        rows_xml.append(f'<row r="{r_idx}">{"".join(cells_xml)}</row>')
+        rows_xml.append(f'<row r="{r_idx}" spans="1:{len(headers)}">{"".join(cells_xml)}</row>')
 
     sheet_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f'<dimension ref="A1:{_xlsx_col_letter(len(headers) - 1)}{len(all_rows)}"/>'
+        '<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>'
+        '<sheetFormatPr defaultRowHeight="15"/>'
+        f'<cols>{cols_xml}</cols>'
         f'<sheetData>{"".join(rows_xml)}</sheetData>'
         '</worksheet>'
+    )
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="2">'
+        '<font><sz val="11"/><name val="Calibri"/></font>'
+        '<font><b/><sz val="11"/><name val="Calibri"/></font>'
+        '</fonts>'
+        '<fills count="2">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '</fills>'
+        '<borders count="1">'
+        '<border><left/><right/><top/><bottom/><diagonal/></border>'
+        '</borders>'
+        '<cellStyleXfs count="1">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'
+        '</cellStyleXfs>'
+        '<cellXfs count="2">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+        '</cellXfs>'
+        '<cellStyles count="1">'
+        '<cellStyle name="Normal" xfId="0" builtinId="0"/>'
+        '</cellStyles>'
+        '</styleSheet>'
     )
     content_types_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -3323,6 +3416,7 @@ def _build_sample_students_xlsx():
         '<Default Extension="xml" ContentType="application/xml"/>'
         '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
         '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
         '</Types>'
     )
     rels_xml = (
@@ -3335,6 +3429,7 @@ def _build_sample_students_xlsx():
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="12000"/></bookViews>'
         '<sheets><sheet name="Students" sheetId="1" r:id="rId1"/></sheets>'
         '</workbook>'
     )
@@ -3342,6 +3437,7 @@ def _build_sample_students_xlsx():
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
         '</Relationships>'
     )
 
@@ -3351,6 +3447,7 @@ def _build_sample_students_xlsx():
         zf.writestr("_rels/.rels", rels_xml)
         zf.writestr("xl/workbook.xml", workbook_xml)
         zf.writestr("xl/_rels/workbook.xml.rels", wb_rels_xml)
+        zf.writestr("xl/styles.xml", styles_xml)
         zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
     buf.seek(0)
     return buf
@@ -4276,6 +4373,120 @@ def erp_fees_payment_route():
 
     ledger = _build_student_fee_view(student, saved_doc)
     return _no_store_json({"ok": True, "payment": payment, "ledger": ledger}, status=201)
+
+
+@app.route("/api/erp/fees/payment/<path:admission_no>/<receipt_no>", methods=["PUT", "DELETE"])
+def erp_fees_payment_item_route(admission_no, receipt_no):
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if user.get("role") != "principal":
+        return jsonify({"error": "Only Principal / Admin can edit or delete fee receipts."}), 403
+
+    try:
+        students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+        fee_docs = _load_erp_collection("erp_fees", ERP_FEES_TMP_FILE)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+
+    student = _find_student_by_admission_no(students, admission_no)
+    if not student:
+        return jsonify({"error": "Student record not found."}), 404
+
+    adm_no = str(student.get("admissionNo") or "").strip().upper()
+    adm_norm = _normalize_adm(adm_no)
+    adm_token = _normalize_admission_no_token(adm_no)
+    existing = next(
+        (
+            d for d in fee_docs
+            if _normalize_adm(d.get("admissionNo") or d.get("id")) == adm_norm
+            or _normalize_admission_no_token(d.get("admissionNo") or d.get("id")) == adm_token
+        ),
+        None,
+    )
+    if not existing:
+        return jsonify({"error": "Fee ledger not found for student."}), 404
+
+    target_rcp = str(receipt_no or "").strip().upper()
+    payments = [dict(p) for p in (existing.get("payments") or []) if isinstance(p, dict)]
+    match_idx = next(
+        (
+            i for i, p in enumerate(payments)
+            if str(p.get("receiptNo") or "").strip().upper() == target_rcp
+        ),
+        None,
+    )
+    if match_idx is None:
+        return jsonify({"error": "Fee receipt not found."}), 404
+
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    updated_payment = None
+
+    if request.method == "DELETE":
+        payments.pop(match_idx)
+    else:
+        data = request.get_json(silent=True) or {}
+        current_pay = payments[match_idx]
+
+        raw_amount = data.get("amount") if "amount" in data else current_pay.get("amount")
+        try:
+            amount = round(float(raw_amount or 0), 2)
+            if amount <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({"error": "Payment amount must be greater than 0."}), 400
+
+        raw_date = data.get("date") if "date" in data else current_pay.get("date")
+        pay_date = _normalize_attendance_date(raw_date)
+        if not pay_date:
+            return jsonify({"error": "Valid payment date (YYYY-MM-DD) is required."}), 400
+
+        fee_head = (
+            str(data.get("feeHead") if "feeHead" in data else current_pay.get("feeHead") or "Tuition Fee").strip()
+            or "Tuition Fee"
+        )
+        payment_mode = (
+            str(data.get("paymentMode") if "paymentMode" in data else current_pay.get("paymentMode") or "Cash").strip()
+            or "Cash"
+        )
+        remarks = str(data.get("remarks") if "remarks" in data else current_pay.get("remarks") or "").strip()
+
+        updated_payment = {
+            **current_pay,
+            "receiptNo": current_pay.get("receiptNo") or target_rcp,
+            "amount": amount,
+            "feeHead": fee_head,
+            "paymentMode": payment_mode,
+            "date": pay_date,
+            "remarks": remarks,
+            "updatedBy": user.get("username", ""),
+            "updatedAt": now_iso,
+        }
+        payments[match_idx] = updated_payment
+
+    doc_id = str(existing.get("id") or _safe_student_doc_id(adm_no))
+    doc = {
+        "id": doc_id,
+        "admissionNo": adm_no,
+        "studentName": str(student.get("studentName") or existing.get("studentName") or ""),
+        "grade": str(student.get("grade") or existing.get("grade") or ""),
+        "section": str(student.get("section") or existing.get("section") or "A"),
+        "totalFee": float(existing.get("totalFee") or 0),
+        "concession": float(existing.get("concession") or 0),
+        "payments": payments,
+        "updatedAt": now_iso,
+    }
+
+    try:
+        saved_doc = _save_erp_doc("erp_fees", ERP_FEES_TMP_FILE, doc_id, doc)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+
+    ledger = _build_student_fee_view(student, saved_doc)
+    payload = {"ok": True, "ledger": ledger}
+    if updated_payment is not None:
+        payload["payment"] = updated_payment
+    return _no_store_json(payload)
 
 
 @app.route("/api/erp/fees/student/<path:admission_no>", methods=["GET"])

@@ -32,7 +32,7 @@ import {
   importErpStudentsFile,
   updateErpStudent,
 } from "@/lib/erpApi";
-import { saveFileToDevice, textToBase64 } from "@/lib/nativeDownload";
+import { buildSampleStudentsXlsxBase64, saveFileToDevice } from "@/lib/nativeDownload";
 import { VALID_CLASSES } from "@/lib/firebase";
 
 const SECTIONS = ["A", "B", "C", "D"] as const;
@@ -51,10 +51,58 @@ const REQUIRED_COLUMNS_LIST = [
   "Address",
 ] as const;
 
-const SAMPLE_CSV = [
-  "Admission No,Roll No,Student Name,Grade,Section,Stream,Gender,DOB,Guardian Name,Phone,Address",
-  "VBHS-2601,01,Aarav Sharma,Class 9,A,General,Male,2013-05-14,Rajesh Sharma,9876543210,Madanapalle",
-].join("\n");
+const SAMPLE_STUDENT_ROWS: string[][] = [
+  [
+    "Admission No",
+    "Roll No",
+    "Student Name",
+    "Grade",
+    "Section",
+    "Stream",
+    "Gender",
+    "DOB",
+    "Guardian Name",
+    "Phone",
+    "Address",
+  ],
+  [
+    "VBHS-2601",
+    "1",
+    "Aarav Kumar",
+    "Class 9",
+    "D",
+    "IIT Foundation",
+    "Male",
+    "2012-04-15",
+    "Ramesh Kumar",
+    "9876543210",
+    "Madanapalle",
+  ],
+  [
+    "VBHS-2602",
+    "2",
+    "Ananya Reddy",
+    "Class 8",
+    "A",
+    "General",
+    "Female",
+    "2013-08-22",
+    "Suresh Reddy",
+    "9876543211",
+    "Madanapalle",
+  ],
+];
+
+const SAMPLE_CSV =
+  "\uFEFF" +
+  SAMPLE_STUDENT_ROWS.map((row) =>
+    row
+      .map((cell) =>
+        /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell
+      )
+      .join(",")
+  ).join("\r\n") +
+  "\r\n";
 
 function splitCsvRow(line: string): string[] {
   const cols: string[] = [];
@@ -344,8 +392,9 @@ export default function ErpStudents() {
   const handleDownloadSampleCsv = async () => {
     setDownloadingTemplate("csv");
     try {
+      const base64Data = btoa(unescape(encodeURIComponent(SAMPLE_CSV)));
       const res = await saveFileToDevice({
-        base64Data: textToBase64(SAMPLE_CSV),
+        base64Data,
         fileName: "VBHS_Students_Sample.csv",
         mimeType: "text/csv",
       });
@@ -370,7 +419,12 @@ export default function ErpStudents() {
   const handleDownloadSampleExcel = async () => {
     setDownloadingTemplate("xlsx");
     try {
-      const base64Data = await fetchSampleStudentsXlsxBase64();
+      let base64Data: string;
+      try {
+        base64Data = await fetchSampleStudentsXlsxBase64();
+      } catch {
+        base64Data = buildSampleStudentsXlsxBase64(SAMPLE_STUDENT_ROWS);
+      }
       const res = await saveFileToDevice({
         base64Data,
         fileName: "VBHS_Students_Sample.xlsx",
@@ -378,7 +432,7 @@ export default function ErpStudents() {
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       });
       toast({
-        title: "Sample Excel Ready",
+        title: "Sample XLSX Ready",
         description:
           res.method === "android"
             ? "Saved VBHS_Students_Sample.xlsx to Downloads."
@@ -907,29 +961,33 @@ export default function ErpStudents() {
               </div>
 
               {/* Sample Template Downloads */}
-              <div className="grid grid-cols-2 gap-2">
-                <Button
+              <div className="grid grid-cols-2 gap-3">
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
                   disabled={downloadingTemplate !== null}
                   onClick={handleDownloadSampleCsv}
-                  className="border-slate-200 bg-white text-[#244B3C] font-semibold rounded-xl text-xs h-9"
+                  className="flex items-center justify-center gap-2 whitespace-nowrap px-4 py-2.5 rounded-xl font-semibold text-sm border border-slate-200 bg-white text-[#244B3C] hover:bg-slate-50 disabled:opacity-60"
                 >
-                  <Download className="w-3.5 h-3.5 mr-1.5" />
-                  {downloadingTemplate === "csv" ? "Saving..." : "Download Sample CSV"}
-                </Button>
-                <Button
+                  {downloadingTemplate === "csv" ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Download className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>CSV</span>
+                </button>
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
                   disabled={downloadingTemplate !== null}
                   onClick={handleDownloadSampleExcel}
-                  className="border-amber-300 bg-[#FDF6EC] text-[#244B3C] font-semibold rounded-xl text-xs h-9"
+                  className="flex items-center justify-center gap-2 whitespace-nowrap px-4 py-2.5 rounded-xl font-semibold text-sm border border-amber-300 bg-[#FDF6EC] text-[#244B3C] hover:bg-amber-50 disabled:opacity-60"
                 >
-                  <Download className="w-3.5 h-3.5 mr-1.5" />
-                  {downloadingTemplate === "xlsx" ? "Saving..." : "Download Sample Excel"}
-                </Button>
+                  {downloadingTemplate === "xlsx" ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Download className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>XLSX</span>
+                </button>
               </div>
 
               <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 text-center bg-slate-50/50">

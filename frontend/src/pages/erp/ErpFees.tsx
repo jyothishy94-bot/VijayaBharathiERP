@@ -3,10 +3,13 @@ import { useLocation } from "wouter";
 import {
   IndianRupee,
   Loader2,
+  Pencil,
   Plus,
   Receipt,
+  Save,
   Search,
   Settings2,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -17,11 +20,13 @@ import {
   ErpFeePayment,
   ErpStudentFeeLedger,
   ErpUser,
+  deleteFeePayment,
   fetchClassFees,
   getStoredErpToken,
   getStoredErpUser,
   recordFeePayment,
   saveFeeStructure,
+  updateFeePayment,
 } from "@/lib/erpApi";
 
 const CLASS_OPTIONS = [
@@ -109,6 +114,24 @@ export default function ErpFees() {
   // Student Receipts list modal
   const [receiptsListTarget, setReceiptsListTarget] =
     useState<ErpStudentFeeLedger | null>(null);
+
+  // Edit / Delete Receipt state (Principal only)
+  const [editReceiptTarget, setEditReceiptTarget] = useState<{
+    student: ErpStudentFeeLedger;
+    payment: ErpFeePayment;
+  } | null>(null);
+  const [editAmount, setEditAmount] = useState<string>("");
+  const [editFeeHead, setEditFeeHead] = useState<string>("Tuition Fee");
+  const [editMode, setEditMode] = useState<string>("Cash");
+  const [editDate, setEditDate] = useState<string>(() => getTodayIso());
+  const [editRemarks, setEditRemarks] = useState<string>("");
+  const [savingEditReceipt, setSavingEditReceipt] = useState<boolean>(false);
+
+  const [deleteReceiptTarget, setDeleteReceiptTarget] = useState<{
+    student: ErpStudentFeeLedger;
+    payment: ErpFeePayment;
+  } | null>(null);
+  const [deletingReceipt, setDeletingReceipt] = useState<boolean>(false);
 
   // Printable Receipt Modal
   const [receiptModalState, setReceiptModalState] = useState<{
@@ -336,6 +359,161 @@ export default function ErpFees() {
       paidAmount: stu.paidAmount,
       balanceDue: stu.balanceDue,
     });
+  };
+
+  const openEditReceiptModal = (stu: ErpStudentFeeLedger, payment: ErpFeePayment) => {
+    setEditReceiptTarget({ student: stu, payment });
+    setEditAmount(String(payment.amount ?? ""));
+    setEditFeeHead(payment.feeHead || "Tuition Fee");
+    setEditMode(payment.paymentMode || "Cash");
+    setEditDate(payment.date || getTodayIso());
+    setEditRemarks(payment.remarks || "");
+  };
+
+  const handleSaveEditedReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editReceiptTarget) return;
+    const amt = Number(editAmount);
+    if (Number.isNaN(amt) || amt <= 0) {
+      toast({
+        title: "Invalid Amount",
+        description: "Payment amount must be greater than ₹0.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (!editDate) {
+      toast({
+        title: "Date Required",
+        description: "Select a valid payment date.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setSavingEditReceipt(true);
+    try {
+      const res = await updateFeePayment(
+        editReceiptTarget.student.admissionNo,
+        editReceiptTarget.payment.receiptNo,
+        {
+          amount: amt,
+          feeHead: editFeeHead,
+          paymentMode: editMode,
+          date: editDate,
+          remarks: editRemarks.trim(),
+        }
+      );
+
+      if (
+        receiptsListTarget &&
+        receiptsListTarget.admissionNo === res.ledger.admissionNo
+      ) {
+        setReceiptsListTarget(res.ledger);
+      }
+
+      if (
+        receiptModalState.isOpen &&
+        receiptModalState.student?.admissionNo === res.ledger.admissionNo
+      ) {
+        setReceiptModalState((prev) => ({
+          ...prev,
+          payment:
+            prev.payment?.receiptNo === res.payment.receiptNo
+              ? res.payment
+              : prev.payment,
+          totalFee: res.ledger.totalFee,
+          concession: res.ledger.concession,
+          paidAmount: res.ledger.paidAmount,
+          balanceDue: res.ledger.balanceDue,
+        }));
+      }
+
+      setEditReceiptTarget(null);
+      toast({
+        title: "Receipt Updated",
+        description: `Updated ${res.payment.receiptNo} to ${formatINR(res.payment.amount)}.`,
+      });
+      await loadFees();
+    } catch (err) {
+      toast({
+        title: "Update Failed",
+        description:
+          err instanceof Error ? err.message : "Could not update fee receipt.",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingEditReceipt(false);
+    }
+  };
+
+  const handleConfirmDeleteReceipt = async () => {
+    if (!deleteReceiptTarget) return;
+    const { student, payment } = deleteReceiptTarget;
+    setDeletingReceipt(true);
+    try {
+      const res = await deleteFeePayment(student.admissionNo, payment.receiptNo);
+
+      if (
+        receiptsListTarget &&
+        receiptsListTarget.admissionNo === res.ledger.admissionNo
+      ) {
+        setReceiptsListTarget(res.ledger);
+      }
+
+      if (
+        receiptModalState.isOpen &&
+        receiptModalState.student?.admissionNo === res.ledger.admissionNo
+      ) {
+        if (receiptModalState.payment?.receiptNo === payment.receiptNo) {
+          setReceiptModalState((prev) => ({ ...prev, isOpen: false }));
+        } else {
+          setReceiptModalState((prev) => ({
+            ...prev,
+            totalFee: res.ledger.totalFee,
+            concession: res.ledger.concession,
+            paidAmount: res.ledger.paidAmount,
+            balanceDue: res.ledger.balanceDue,
+          }));
+        }
+      }
+
+      setDeleteReceiptTarget(null);
+      toast({
+        title: "Receipt Deleted",
+        description: `Deleted receipt ${payment.receiptNo} (${formatINR(payment.amount)}).`,
+      });
+      await loadFees();
+    } catch (err) {
+      toast({
+        title: "Delete Failed",
+        description:
+          err instanceof Error ? err.message : "Could not delete fee receipt.",
+        variant: "destructive",
+      });
+    } finally {
+      setDeletingReceipt(false);
+    }
+  };
+
+  const getReceiptModalStudentLedger = (): ErpStudentFeeLedger | null => {
+    const info = receiptModalState.student;
+    if (!info) return null;
+    const matched = students.find((s) => s.admissionNo === info.admissionNo);
+    if (matched) return matched;
+    return {
+      admissionNo: info.admissionNo,
+      rollNo: info.rollNo || "",
+      studentName: info.studentName,
+      grade: info.grade,
+      section: info.section,
+      guardianName: info.guardianName || "",
+      totalFee: receiptModalState.totalFee,
+      concession: receiptModalState.concession,
+      paidAmount: receiptModalState.paidAmount,
+      balanceDue: receiptModalState.balanceDue,
+      payments: receiptModalState.payment ? [receiptModalState.payment] : [],
+    };
   };
 
   return (
@@ -810,30 +988,66 @@ export default function ErpFees() {
                 receiptsListTarget.payments.map((pay) => (
                   <div
                     key={pay.receiptNo}
-                    className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                    className="p-3 rounded-xl bg-[#F8FAFC] border border-slate-200 space-y-2 text-xs"
                   >
-                    <div className="min-w-0">
-                      <p className="font-mono font-bold text-[#244B3C]">
-                        {pay.receiptNo}
-                      </p>
-                      <p className="text-slate-700 font-semibold mt-0.5">
-                        {pay.feeHead} • {pay.paymentMode}
-                      </p>
-                      <p className="text-[11px] text-slate-500">{pay.date}</p>
-                    </div>
-                    <div className="text-right shrink-0 space-y-1">
-                      <p className="font-extrabold text-emerald-700 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono font-bold text-[#244B3C]">
+                          {pay.receiptNo}
+                        </p>
+                        <p className="text-slate-700 font-semibold mt-0.5">
+                          {pay.feeHead} • {pay.paymentMode}
+                        </p>
+                        <p className="text-[11px] text-slate-500">{pay.date}</p>
+                        {pay.remarks && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            {pay.remarks}
+                          </p>
+                        )}
+                      </div>
+                      <p className="font-extrabold text-emerald-700 text-sm shrink-0">
                         {formatINR(pay.amount)}
                       </p>
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-200/80">
                       <button
                         type="button"
                         onClick={() =>
                           openSingleReceipt(receiptsListTarget, pay)
                         }
-                        className="px-2.5 py-1 rounded-lg bg-[#244B3C] text-white text-[11px] font-bold"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#244B3C] text-white text-[11px] font-bold hover:opacity-95"
                       >
                         View Receipt
                       </button>
+                      {isPrincipal && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEditReceiptModal(receiptsListTarget, pay)
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-[#FDF6EC] border border-amber-300 text-[#244B3C] text-[11px] font-bold inline-flex items-center gap-1 hover:bg-amber-50"
+                            aria-label={`Edit receipt ${pay.receiptNo}`}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteReceiptTarget({
+                                student: receiptsListTarget,
+                                payment: pay,
+                              })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-rose-100"
+                            aria-label={`Delete receipt ${pay.receiptNo}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 ))
@@ -855,7 +1069,220 @@ export default function ErpFees() {
         concession={receiptModalState.concession}
         paidAmount={receiptModalState.paidAmount}
         balanceDue={receiptModalState.balanceDue}
+        canEditReceipts={isPrincipal}
+        onEditReceipt={(pay) => {
+          const ledger = getReceiptModalStudentLedger();
+          if (ledger) openEditReceiptModal(ledger, pay);
+        }}
+        onDeleteReceipt={(pay) => {
+          const ledger = getReceiptModalStudentLedger();
+          if (ledger) setDeleteReceiptTarget({ student: ledger, payment: pay });
+        }}
       />
+
+      {/* Modal 4: Edit Fee Receipt (Principal) */}
+      {editReceiptTarget && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden my-auto">
+            <div className="bg-[#244B3C] text-white px-4 py-3 flex items-center justify-between">
+              <div className="min-w-0">
+                <h3 className="font-serif font-bold text-sm">Edit Fee Receipt</h3>
+                <p className="text-[11px] text-emerald-100 font-mono truncate">
+                  {editReceiptTarget.payment.receiptNo}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditReceiptTarget(null)}
+                className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditedReceipt} className="p-4 space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-[#FDF6EC] border border-amber-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-900 truncate">
+                    {editReceiptTarget.student.studentName}
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {editReceiptTarget.student.admissionNo} •{" "}
+                    {editReceiptTarget.student.grade}-
+                    {editReceiptTarget.student.section}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[10px] text-slate-500 uppercase">Original</p>
+                  <p className="font-bold text-emerald-700">
+                    {formatINR(editReceiptTarget.payment.amount)}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  required
+                  value={editAmount}
+                  onChange={(e) => setEditAmount(e.target.value)}
+                  placeholder="Enter corrected amount"
+                  className="w-full px-3 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm font-bold text-slate-900 outline-none focus:border-[#244B3C]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    Fee Head
+                  </label>
+                  <select
+                    value={editFeeHead}
+                    onChange={(e) => setEditFeeHead(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
+                  >
+                    {(FEE_HEAD_OPTIONS.includes(editFeeHead)
+                      ? FEE_HEAD_OPTIONS
+                      : [editFeeHead, ...FEE_HEAD_OPTIONS]
+                    ).map((head) => (
+                      <option key={head} value={head}>
+                        {head}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">
+                    Payment Mode
+                  </label>
+                  <select
+                    value={editMode}
+                    onChange={(e) => setEditMode(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
+                  >
+                    {(PAYMENT_MODE_OPTIONS.includes(editMode)
+                      ? PAYMENT_MODE_OPTIONS
+                      : [editMode, ...PAYMENT_MODE_OPTIONS]
+                    ).map((mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Payment Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Remarks (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={editRemarks}
+                  onChange={(e) => setEditRemarks(e.target.value)}
+                  placeholder="e.g. Corrected fee entry"
+                  className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-slate-900 outline-none"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingEditReceipt}
+                  onClick={() => setEditReceiptTarget(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEditReceipt}
+                  className="flex-[2] py-2.5 rounded-xl bg-[#244B3C] text-white font-bold text-xs flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {savingEditReceipt ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>{savingEditReceipt ? "Saving..." : "Save Changes"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 5: Delete Fee Receipt Confirmation (Principal) */}
+      {deleteReceiptTarget && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
+            <div className="bg-[#244B3C] text-white px-4 py-3 flex items-center justify-between">
+              <h3 className="font-serif font-bold text-sm">Delete Fee Receipt</h3>
+              <button
+                type="button"
+                disabled={deletingReceipt}
+                onClick={() => setDeleteReceiptTarget(null)}
+                className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1">
+                <p className="font-bold text-sm">
+                  Delete receipt {deleteReceiptTarget.payment.receiptNo} for{" "}
+                  {formatINR(deleteReceiptTarget.payment.amount)}?
+                </p>
+                <p className="text-[11px] text-rose-700">
+                  Student: {deleteReceiptTarget.student.studentName} (
+                  {deleteReceiptTarget.student.admissionNo}). Paid and balance due
+                  totals will recalculate automatically.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={deletingReceipt}
+                  onClick={() => setDeleteReceiptTarget(null)}
+                  className="flex-1 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingReceipt}
+                  onClick={handleConfirmDeleteReceipt}
+                  className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  {deletingReceipt ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" />
+                  )}
+                  <span>{deletingReceipt ? "Deleting..." : "Delete"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </ErpLayout>
   );
 }

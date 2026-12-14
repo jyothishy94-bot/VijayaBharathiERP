@@ -863,7 +863,7 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(login_res.status_code, 200)
             principal_token = json.loads(login_res.data)["token"]
 
-            # 1. Sample XLSX generation & re-import round-trip
+            # 1. Sample XLSX generation & re-import round-trip (2 sample student rows)
             xlsx_res = self.app.get("/api/erp/students/sample-xlsx")
             self.assertEqual(xlsx_res.status_code, 200)
             self.assertTrue(xlsx_res.data[:2] == b"PK")
@@ -878,7 +878,7 @@ class TestBackend(unittest.TestCase):
                 content_type="application/json",
             )
             self.assertEqual(import_xlsx.status_code, 200)
-            self.assertEqual(json.loads(import_xlsx.data)["imported"], 1)
+            self.assertEqual(json.loads(import_xlsx.data)["imported"], 2)
 
             # 2. CSV import with flexible header aliases
             csv_content = (
@@ -896,6 +896,62 @@ class TestBackend(unittest.TestCase):
             )
             self.assertEqual(import_csv.status_code, 200)
             self.assertEqual(json.loads(import_csv.data)["imported"], 1)
+
+            # 3. Fee receipt edit & delete round-trip
+            struct_res = self.app.post(
+                "/api/erp/fees/structure",
+                data=json.dumps({
+                    "applyToClass": False,
+                    "admissionNo": "VBHS-2601",
+                    "totalFee": 20000,
+                    "concession": 1000,
+                }),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(struct_res.status_code, 200)
+
+            pay_res = self.app.post(
+                "/api/erp/fees/payment",
+                data=json.dumps({
+                    "admissionNo": "VBHS-2601",
+                    "amount": 5000,
+                    "feeHead": "Tuition Fee",
+                    "paymentMode": "Cash",
+                    "date": "2026-06-15",
+                    "remarks": "First installment",
+                }),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(pay_res.status_code, 201)
+            receipt_no = json.loads(pay_res.data)["payment"]["receiptNo"]
+
+            edit_res = self.app.put(
+                f"/api/erp/fees/payment/VBHS-2601/{receipt_no}",
+                data=json.dumps({
+                    "amount": 7500,
+                    "feeHead": "Term 1 Fee",
+                    "paymentMode": "UPI",
+                    "date": "2026-06-16",
+                    "remarks": "Corrected amount",
+                }),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(edit_res.status_code, 200)
+            edit_data = json.loads(edit_res.data)
+            self.assertEqual(edit_data["ledger"]["paidAmount"], 7500)
+            self.assertEqual(edit_data["ledger"]["balanceDue"], 11500)
+
+            del_res = self.app.delete(
+                f"/api/erp/fees/payment/VBHS-2601/{receipt_no}",
+                headers={"X-ERP-Token": principal_token},
+            )
+            self.assertEqual(del_res.status_code, 200)
+            del_data = json.loads(del_res.data)
+            self.assertEqual(del_data["ledger"]["paidAmount"], 0)
+            self.assertEqual(del_data["ledger"]["balanceDue"], 19000)
         finally:
             app_module.ADMIN_PASSWORD = orig_pw
             app_module._erp_seeded_done = orig_seeded
