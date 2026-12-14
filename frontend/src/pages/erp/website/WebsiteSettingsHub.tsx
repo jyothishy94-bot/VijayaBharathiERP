@@ -6,6 +6,7 @@ import {
   Bot,
   ChevronRight,
   Globe,
+  Images,
   Mail,
   Settings,
   ShieldAlert,
@@ -13,10 +14,12 @@ import {
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
 import { ErpUser, getStoredErpToken, getStoredErpUser } from "@/lib/erpApi";
+import { getAdminAuthHeaders, getBackendUrl } from "@/lib/firebase";
 
 export default function WebsiteSettingsHub() {
   const [, setLocation] = useLocation();
   const [user] = useState<ErpUser | null>(() => getStoredErpUser());
+  const [pendingGalleryCount, setPendingGalleryCount] = useState(0);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -28,16 +31,59 @@ export default function WebsiteSettingsHub() {
     }
   }, [user, setLocation]);
 
+  useEffect(() => {
+    if (!user || user.role !== "principal") return;
+    let active = true;
+    const loadPendingCount = async () => {
+      try {
+        const authHeaders = await getAdminAuthHeaders();
+        const res = await fetch(getBackendUrl("/api/memories/pending"), {
+          headers: authHeaders,
+          cache: "no-store",
+        });
+        if (res.ok && active) {
+          const data = await res.json();
+          setPendingGalleryCount(Array.isArray(data) ? data.length : 0);
+        }
+      } catch {
+        // Ignore background badge fetch error
+      }
+    };
+    loadPendingCount();
+    const interval = setInterval(loadPendingCount, 6000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [user]);
+
   if (!user || user.role === "parent") return null;
 
-  const subSettings = [
+  const subSettings: Array<{
+    title: string;
+    description: string;
+    path: string;
+    bg: string;
+    iconBg: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: string;
+  }> = [
     {
       title: "Admissions",
-      description: "Review applications, inspect documents, approve/reject, and moderate gallery memories",
+      description: "Review applications, inspect documents, approve/reject, and manage queue",
       path: "/website-settings/admissions",
       bg: "bg-[#FFF5EB]",
       iconBg: "bg-[#EA580C]",
       icon: UserCheck,
+    },
+    {
+      title: "Gallery Memories",
+      description: "Review, approve, or remove public gallery memory submissions",
+      path: "/website-settings/gallery",
+      bg: "bg-[#FEF3C7]",
+      iconBg: "bg-[#D97706]",
+      icon: Images,
+      badge: pendingGalleryCount > 0 ? `${pendingGalleryCount} Pending` : undefined,
     },
     {
       title: "Seat Count",
@@ -112,7 +158,7 @@ export default function WebsiteSettingsHub() {
         </div>
       )}
 
-      {/* 5 Crisp Sub-Setting Cards */}
+      {/* 6 Crisp Sub-Setting Cards */}
       <div className="flex flex-col gap-3">
         {subSettings.map((item) => {
           const Icon = item.icon;
@@ -134,7 +180,14 @@ export default function WebsiteSettingsHub() {
                   </div>
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-sm text-slate-900">{item.title}</h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-bold text-sm text-slate-900">{item.title}</h3>
+                    {item.badge && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 border border-amber-200 text-amber-800 shrink-0">
+                        {item.badge}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 leading-relaxed">
                     {item.description}
                   </p>

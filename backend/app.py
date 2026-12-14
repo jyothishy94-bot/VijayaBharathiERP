@@ -1709,6 +1709,89 @@ def iit_seats_settings():
             })
 
 
+def _normalize_gallery_memory(raw_memory):
+    item = dict(raw_memory or {})
+    mem_id = str(item.get("id") or "")
+    name = str(item.get("name") or item.get("fullName") or item.get("authorName") or "").strip()
+    relationship = str(
+        item.get("relationship")
+        or item.get("relationshipOrBatch")
+        or item.get("role")
+        or item.get("relation")
+        or item.get("batch")
+        or ""
+    ).strip()
+    text = str(
+        item.get("text")
+        or item.get("memoryProse")
+        or item.get("caption")
+        or item.get("message")
+        or ""
+    ).strip()
+    title = str(item.get("title") or "").strip()
+    image = str(item.get("image") or item.get("photoUrl") or item.get("imageUrl") or "").strip()
+    status = str(item.get("status") or "pending").strip().lower()
+    created_at = str(item.get("submissionDate") or item.get("createdAt") or "").strip()
+
+    normalized = dict(item)
+    normalized.update({
+        "id": mem_id,
+        "name": name,
+        "fullName": name,
+        "authorName": name,
+        "relationship": relationship,
+        "relationshipOrBatch": relationship,
+        "role": relationship,
+        "text": text,
+        "memoryProse": text,
+        "caption": text,
+        "image": image,
+        "photoUrl": image,
+        "imageUrl": image,
+        "status": status,
+        "submissionDate": created_at,
+        "createdAt": created_at,
+    })
+    if title:
+        normalized["title"] = title
+    return normalized
+
+
+def _memory_sort_key(memory):
+    ts = str(memory.get("submissionDate") or memory.get("createdAt") or "").strip()
+    if ts:
+        return (1, ts, str(memory.get("id") or ""))
+    return (0, "", str(memory.get("id") or ""))
+
+
+def _handle_update_memory_status(memory_id, raw_status):
+    new_status = str(raw_status or "").strip().lower()
+    if new_status not in ("pending", "approved", "declined", "rejected"):
+        return _no_store_json(
+            {"error": "Status must be one of: pending, approved, declined, rejected"},
+            400,
+        )
+
+    if update_gallery_memory_status_record(memory_id, new_status):
+        return _no_store_json({
+            "success": True,
+            "id": memory_id,
+            "status": new_status,
+            "message": f"Memory {memory_id} updated to {new_status}.",
+        })
+    return _no_store_json({"error": "Memory not found"}, 404)
+
+
+def _handle_delete_memory(memory_id):
+    if delete_gallery_memory_record(memory_id):
+        return _no_store_json({
+            "success": True,
+            "id": memory_id,
+            "message": f"Memory {memory_id} deleted.",
+        })
+    return _no_store_json({"error": "Memory not found"}, 404)
+
+
 @app.route("/api/submit-memory", methods=["POST"])
 def submit_memory_legacy():
     return post_memory()
@@ -1718,26 +1801,46 @@ def submit_memory_legacy():
 def post_memory():
     try:
         data = request.json or {}
-        name = data.get("name") or data.get("fullName")
-        text = data.get("text") or data.get("memoryProse")
+        name = (data.get("name") or data.get("fullName") or data.get("authorName") or "").strip()
+        text = (
+            data.get("text")
+            or data.get("memoryProse")
+            or data.get("caption")
+            or data.get("message")
+            or ""
+        ).strip()
 
         if not name or not text:
             return jsonify({"error": "Name/fullName and text/memoryProse are required"}), 400
 
+        relationship = (
+            data.get("relationship")
+            or data.get("relationshipOrBatch")
+            or data.get("role")
+            or data.get("relation")
+            or data.get("batch")
+            or ""
+        ).strip()
+        image = (data.get("image") or data.get("photoUrl") or data.get("imageUrl") or "").strip()
         now_local = datetime.datetime.now()
+        now_iso = now_local.isoformat()
         new_memory = {
             "id": data.get("id") or f"mem_{int(now_local.timestamp() * 1000)}",
             "name": name,
             "fullName": name,
-            "relationship": data.get("relationship") or data.get("relationshipOrBatch") or "",
-            "relationshipOrBatch": data.get("relationshipOrBatch") or data.get("relationship") or "",
+            "relationship": relationship,
+            "relationshipOrBatch": relationship,
             "text": text,
             "memoryProse": text,
-            "image": data.get("image") or data.get("photoUrl") or "",
-            "photoUrl": data.get("photoUrl") or data.get("image") or "",
-            "status": data.get("status") or "pending",
-            "submissionDate": now_local.isoformat(),
+            "image": image,
+            "photoUrl": image,
+            "status": str(data.get("status") or "pending").strip().lower(),
+            "submissionDate": now_iso,
+            "createdAt": now_iso,
         }
+        title = str(data.get("title") or "").strip()
+        if title:
+            new_memory["title"] = title
         add_gallery_memory_record(new_memory)
 
         return jsonify({"success": True, "message": "Memory submitted successfully.", "memory": new_memory})
@@ -1745,61 +1848,105 @@ def post_memory():
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/memories", methods=["GET"])
+@app.route("/api/admin/gallery-memories", methods=["GET"])
+def get_all_memories():
+    is_authorized, result = verify_auth_token()
+    if not is_authorized:
+        return _no_store_json({"error": f"Unauthorized: {result}"}, 401)
+
+    try:
+        memories = [_normalize_gallery_memory(m) for m in load_gallery_memories()]
+        memories.sort(key=_memory_sort_key, reverse=True)
+        return _no_store_json(memories)
+    except Exception as e:
+        return _no_store_json({"error": str(e)}, 500)
+
+
 @app.route("/api/memories/pending", methods=["GET"])
 def get_pending_memories():
     is_authorized, result = verify_auth_token()
     if not is_authorized:
-        return jsonify({"error": f"Unauthorized: {result}"}), 401
+        return _no_store_json({"error": f"Unauthorized: {result}"}, 401)
 
     try:
-        memories = load_gallery_memories()
+        memories = [_normalize_gallery_memory(m) for m in load_gallery_memories()]
         pending = [m for m in memories if m.get("status", "").lower() == "pending"]
-        return jsonify(pending)
+        pending.sort(key=_memory_sort_key, reverse=True)
+        return _no_store_json(pending)
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _no_store_json({"error": str(e)}, 500)
 
 
 @app.route("/api/memories/approved", methods=["GET"])
 def get_approved_memories():
     try:
-        memories = load_gallery_memories()
+        memories = [_normalize_gallery_memory(m) for m in load_gallery_memories()]
         approved = [m for m in memories if m.get("status", "").lower() == "approved"]
-        return jsonify(approved)
+        approved.sort(key=_memory_sort_key, reverse=True)
+        return _no_store_json(approved)
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _no_store_json({"error": str(e)}, 500)
 
 
 @app.route("/api/memories/<string:memory_id>", methods=["PUT"])
 def update_memory_status(memory_id):
     is_authorized, result = verify_auth_token()
     if not is_authorized:
-        return jsonify({"error": f"Unauthorized: {result}"}), 401
+        return _no_store_json({"error": f"Unauthorized: {result}"}, 401)
 
     try:
         data = request.json or {}
-        new_status = data.get("status")
-        if not new_status:
-            return jsonify({"error": "Status is required"}), 400
-
-        if update_gallery_memory_status_record(memory_id, new_status):
-            return jsonify({"success": True, "message": f"Memory {memory_id} updated to {new_status}."})
-        return jsonify({"error": "Memory not found"}), 404
+        if not data.get("status"):
+            return _no_store_json({"error": "Status is required"}, 400)
+        return _handle_update_memory_status(memory_id, data.get("status"))
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _no_store_json({"error": str(e)}, 500)
+
+
+@app.route("/api/admin/gallery-memories/status", methods=["POST"])
+def admin_update_gallery_memory_status():
+    is_authorized, result = verify_auth_token()
+    if not is_authorized:
+        return _no_store_json({"error": f"Unauthorized: {result}"}, 401)
+
+    try:
+        data = request.json or {}
+        memory_id = str(data.get("id") or "").strip()
+        if not memory_id or not data.get("status"):
+            return _no_store_json({"error": "Both id and status are required"}, 400)
+        return _handle_update_memory_status(memory_id, data.get("status"))
+    except Exception as e:
+        return _no_store_json({"error": str(e)}, 500)
 
 
 @app.route("/api/memories/<string:memory_id>", methods=["DELETE"])
+@app.route("/api/admin/gallery-memories/<string:memory_id>", methods=["DELETE"])
 def delete_memory(memory_id):
     is_authorized, result = verify_auth_token()
     if not is_authorized:
-        return jsonify({"error": f"Unauthorized: {result}"}), 401
+        return _no_store_json({"error": f"Unauthorized: {result}"}, 401)
 
     try:
-        if delete_gallery_memory_record(memory_id):
-            return jsonify({"success": True, "message": f"Memory {memory_id} deleted."})
-        return jsonify({"error": "Memory not found"}), 404
+        return _handle_delete_memory(memory_id)
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _no_store_json({"error": str(e)}, 500)
+
+
+@app.route("/api/admin/gallery-memories/delete", methods=["POST"])
+def admin_delete_gallery_memory():
+    is_authorized, result = verify_auth_token()
+    if not is_authorized:
+        return _no_store_json({"error": f"Unauthorized: {result}"}, 401)
+
+    try:
+        data = request.json or {}
+        memory_id = str(data.get("id") or "").strip()
+        if not memory_id:
+            return _no_store_json({"error": "Memory id is required"}, 400)
+        return _handle_delete_memory(memory_id)
+    except Exception as e:
+        return _no_store_json({"error": str(e)}, 500)
 
 
 def _verify_notice_staff_auth():

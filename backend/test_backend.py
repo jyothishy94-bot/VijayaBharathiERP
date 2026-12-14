@@ -572,5 +572,133 @@ class TestBackend(unittest.TestCase):
             app_module.ADMIN_PASSWORD = orig_pw
             app_module._erp_seeded_done = orig_seeded
 
+    def test_gallery_memories_moderation(self):
+        import app as app_module
+
+        memories_file = os.path.join(app_module.BASE_DIR, "gallery_memories.json")
+        memories_backup = None
+        if os.path.exists(memories_file):
+            with open(memories_file, "r", encoding="utf-8") as f:
+                memories_backup = f.read()
+
+        orig_pw = app_module.ADMIN_PASSWORD
+        orig_seeded = app_module._erp_seeded_done
+        app_module.ADMIN_PASSWORD = "Admin@VBHS2026"
+        app_module._erp_seeded_done = False
+        try:
+            with open(memories_file, "w", encoding="utf-8") as f:
+                json.dump([], f)
+
+            staff_res = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "staff",
+                    "username": "principal",
+                    "password": "Admin@VBHS2026",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(staff_res.status_code, 200)
+            principal_token = json.loads(staff_res.data)["token"]
+
+            t_res = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "staff",
+                    "username": "teacher1",
+                    "password": app_module.HARDCODED_ERP_STAFF["teacher1"]["password"],
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(t_res.status_code, 200)
+            teacher_token = json.loads(t_res.data)["token"]
+
+            # Public visitor submits a gallery memory
+            submit_res = self.app.post(
+                "/api/memories",
+                data=json.dumps({
+                    "name": "Ravi Kumar",
+                    "relationship": "Alumni 2019",
+                    "text": "Unforgettable science fair memories!",
+                    "image": "/assets/images/placeholder.jpg",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(submit_res.status_code, 200)
+            mem_id = json.loads(submit_res.data)["memory"]["id"]
+
+            # Unauthenticated and teacher requests cannot moderate
+            self.assertEqual(self.app.get("/api/admin/gallery-memories").status_code, 401)
+            self.assertEqual(
+                self.app.get(
+                    "/api/admin/gallery-memories",
+                    headers={"X-ERP-Token": teacher_token},
+                ).status_code,
+                401,
+            )
+
+            # Principal sees pending submission
+            list_res = self.app.get(
+                "/api/admin/gallery-memories",
+                headers={"X-ERP-Token": principal_token},
+            )
+            self.assertEqual(list_res.status_code, 200)
+            items = json.loads(list_res.data)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["id"], mem_id)
+            self.assertEqual(items[0]["status"], "pending")
+
+            # Not approved yet on public gallery
+            approved_before = json.loads(self.app.get("/api/memories/approved").data)
+            self.assertEqual(len(approved_before), 0)
+
+            # Principal approves submission
+            approve_res = self.app.post(
+                "/api/admin/gallery-memories/status",
+                data=json.dumps({"id": mem_id, "status": "approved"}),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(approve_res.status_code, 200)
+
+            approved_after = json.loads(self.app.get("/api/memories/approved").data)
+            self.assertEqual(len(approved_after), 1)
+            self.assertEqual(approved_after[0]["id"], mem_id)
+
+            # Principal hides/rejects submission
+            reject_res = self.app.post(
+                "/api/admin/gallery-memories/status",
+                data=json.dumps({"id": mem_id, "status": "rejected"}),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(reject_res.status_code, 200)
+            approved_hidden = json.loads(self.app.get("/api/memories/approved").data)
+            self.assertEqual(len(approved_hidden), 0)
+
+            # Principal deletes submission
+            del_res = self.app.post(
+                "/api/admin/gallery-memories/delete",
+                data=json.dumps({"id": mem_id}),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(del_res.status_code, 200)
+            items_after_delete = json.loads(
+                self.app.get(
+                    "/api/admin/gallery-memories",
+                    headers={"X-ERP-Token": principal_token},
+                ).data
+            )
+            self.assertEqual(len(items_after_delete), 0)
+        finally:
+            app_module.ADMIN_PASSWORD = orig_pw
+            app_module._erp_seeded_done = orig_seeded
+            if memories_backup is not None:
+                with open(memories_file, "w", encoding="utf-8") as f:
+                    f.write(memories_backup)
+            elif os.path.exists(memories_file):
+                os.remove(memories_file)
+
 if __name__ == "__main__":
     unittest.main()

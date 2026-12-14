@@ -48,6 +48,7 @@ import ErpMarks from "@/pages/erp/ErpMarks";
 import ErpStudentMarks from "@/pages/erp/ErpStudentMarks";
 import WebsiteSettingsHub from "@/pages/erp/website/WebsiteSettingsHub";
 import WebsiteAdmissions from "@/pages/erp/website/WebsiteAdmissions";
+import WebsiteGalleryMemories from "@/pages/erp/website/WebsiteGalleryMemories";
 import WebsiteSeats from "@/pages/erp/website/WebsiteSeats";
 import WebsiteMessagesPage from "@/pages/erp/website/WebsiteMessagesPage";
 import WebsiteChatSettings from "@/pages/erp/website/WebsiteChatSettings";
@@ -95,6 +96,7 @@ function AppRouter() {
           <Route path="/notices" component={ErpNotices} />
           <Route path="/website-settings" component={WebsiteSettingsHub} />
           <Route path="/website-settings/admissions" component={WebsiteAdmissions} />
+          <Route path="/website-settings/gallery" component={WebsiteGalleryMemories} />
           <Route path="/website-settings/seats" component={WebsiteSeats} />
           <Route path="/website-settings/messages" component={WebsiteMessagesPage} />
           <Route path="/website-settings/chat" component={WebsiteChatSettings} />
