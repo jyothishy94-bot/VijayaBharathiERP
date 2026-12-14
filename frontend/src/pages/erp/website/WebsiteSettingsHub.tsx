@@ -26,7 +26,7 @@ export default function WebsiteSettingsHub() {
       setLocation("/");
       return;
     }
-    if (user.role === "parent") {
+    if (user.role !== "principal") {
       setLocation("/home");
     }
   }, [user, setLocation]);
@@ -57,7 +57,7 @@ export default function WebsiteSettingsHub() {
     };
   }, [user]);
 
-  if (!user || user.role === "parent") return null;
+  if (!user || user.role !== "principal") return null;
 
   const subSettings: Array<{
     title: string;

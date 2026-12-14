@@ -11,6 +11,7 @@ import {
   Bell,
   Loader2,
   ClipboardCheck,
+  UserCog,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
 import {
@@ -111,13 +112,24 @@ export default function ErpHome() {
       iconBg: "bg-[#0284C7]",
       icon: Bell,
     },
-    {
-      label: "Website Settings",
-      path: "/website-settings",
-      bg: "bg-[#E6EBD8]",
-      iconBg: "bg-[#244B3C]",
-      icon: Globe,
-    },
+    ...(user.role === "principal"
+      ? [
+          {
+            label: "Teacher Logins",
+            path: "/teachers",
+            bg: "bg-[#FEF3C7]",
+            iconBg: "bg-[#D97706]",
+            icon: UserCog,
+          },
+          {
+            label: "Website Settings",
+            path: "/website-settings",
+            bg: "bg-[#E6EBD8]",
+            iconBg: "bg-[#244B3C]",
+            icon: Globe,
+          },
+        ]
+      : []),
   ];
 
   const studentItems = [

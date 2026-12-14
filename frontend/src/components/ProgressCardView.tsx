@@ -1,15 +1,11 @@
-import React from "react";
-import { Download, Printer } from "lucide-react";
+import React, { useState } from "react";
+import { Download, Loader2, Printer } from "lucide-react";
 import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
 import {
   ErpProgressExamCard,
   ErpStudentProgressResponse,
 } from "@/lib/erpApi";
-import {
-  downloadFormattedDocument,
-  escapeHtml,
-  printFormattedDocument,
-} from "@/lib/exportDoc";
+import { downloadProgressCardPdf } from "@/lib/pdfGenerator";
 
 export function getGradeBadgeStyle(grade: string): string {
   if (grade === "AB") return "bg-amber-100 text-amber-800 border-amber-300";
@@ -30,163 +26,31 @@ function isSummativeExamCard(examCard: ErpProgressExamCard): boolean {
   );
 }
 
-export function buildProgressCardExport(
-  student: ErpStudentProgressResponse["student"],
-  examCard: ErpProgressExamCard
-) {
-  const isSa = isSummativeExamCard(examCard);
-  const title = `Progress Card — ${examCard.examName} (${student.studentName})`;
-  const filename = `${student.admissionNo}_${examCard.examName}_ProgressCard`;
-
-  const rowsHtml = examCard.subjects
-    .map((row) => {
-      if (isSa) {
-        const examTxt = row.absent ? "AB" : String(row.examScore ?? row.score ?? "—");
-        const intTxt = row.hasInternals
-          ? row.absent
-            ? "AB"
-            : String(row.internalScore ?? 0)
-          : "—";
-        const totalTxt = row.absent ? "AB" : `${row.score ?? "—"} / ${row.maxMarks}`;
-        return `<tr>
-          <td><strong>${escapeHtml(row.subject)}</strong></td>
-          <td style="text-align:right">${escapeHtml(examTxt)} <span style="color:#64748b;font-size:11px">/ ${row.examMax}</span></td>
-          <td style="text-align:right">${escapeHtml(intTxt)}${row.hasInternals ? ` <span style="color:#64748b;font-size:11px">/ ${row.internalMax}</span>` : ""}</td>
-          <td style="text-align:right"><strong>${escapeHtml(totalTxt)}</strong></td>
-          <td style="text-align:right">${row.absent ? "—" : `${row.percentage}%`}</td>
-          <td style="text-align:center"><strong>${escapeHtml(row.grade)}</strong></td>
-        </tr>`;
-      }
-      const scoreTxt = row.absent ? "AB" : String(row.score ?? "—");
-      return `<tr>
-        <td><strong>${escapeHtml(row.subject)}</strong></td>
-        <td style="text-align:right"><strong>${escapeHtml(scoreTxt)}</strong></td>
-        <td style="text-align:right">${row.maxMarks}</td>
-        <td style="text-align:right">${row.absent ? "—" : `${row.percentage}%`}</td>
-        <td style="text-align:center"><strong>${escapeHtml(row.grade)}</strong></td>
-      </tr>`;
-    })
-    .join("");
-
-  const theadHtml = isSa
-    ? `<tr>
-        <th>Subject</th>
-        <th style="text-align:right">Exam</th>
-        <th style="text-align:right">Int.</th>
-        <th style="text-align:right">Total</th>
-        <th style="text-align:right">%</th>
-        <th style="text-align:center">Grade</th>
-      </tr>`
-    : `<tr>
-        <th>Subject</th>
-        <th style="text-align:right">Score</th>
-        <th style="text-align:right">Max</th>
-        <th style="text-align:right">%</th>
-        <th style="text-align:center">Grade</th>
-      </tr>`;
-
-  const htmlBody = `
-    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;background:#FDF6EC;border:1px solid #fde68a;border-radius:10px;padding:12px;font-size:13px;">
-      <div><strong>Student:</strong> ${escapeHtml(student.studentName)}<br/><strong>Class:</strong> ${escapeHtml(student.grade)} - Section ${escapeHtml(student.section)}</div>
-      <div style="text-align:right"><strong>Admission No:</strong> ${escapeHtml(student.admissionNo)}<br/><strong>Examination:</strong> ${escapeHtml(examCard.examName)}</div>
-    </div>
-    <table>
-      <thead>${theadHtml}</thead>
-      <tbody>${rowsHtml}</tbody>
-    </table>
-    <div class="summary-grid">
-      <div class="summary-box"><div class="summary-label">Total</div><div class="summary-value">${examCard.totalObtained} / ${examCard.totalMax}</div></div>
-      <div class="summary-box"><div class="summary-label">Percentage</div><div class="summary-value">${examCard.percentage}%</div></div>
-      <div class="summary-box"><div class="summary-label">Overall Grade</div><div class="summary-value">${escapeHtml(examCard.overallGrade)}</div></div>
-      <div class="summary-box"><div class="summary-label">Result</div><div class="summary-value">${escapeHtml(examCard.resultStatus)}</div></div>
-    </div>
-  `;
-
-  const plainLines = [
-    "==================================================",
-    "   VIJAYA BHARATHI ENGLISH MEDIUM HIGH SCHOOL",
-    "           Madanapalle, Andhra Pradesh",
-    "             STUDENT PROGRESS CARD",
-    "==================================================",
-    `Student Name  : ${student.studentName}`,
-    `Admission No. : ${student.admissionNo}`,
-    `Class & Sec   : ${student.grade} - Section ${student.section}`,
-    `Roll No.      : ${student.rollNo || "—"}`,
-    `Examination   : ${examCard.examName}`,
-    "--------------------------------------------------",
-    ...(isSa
-      ? [
-          "Subject              Exam     Int.   Total      %  Grade",
-          ...examCard.subjects.map((s) => {
-            const ex = s.absent ? "AB" : `${s.examScore ?? s.score ?? 0}/${s.examMax}`;
-            const it = s.hasInternals
-              ? s.absent
-                ? "AB"
-                : `${s.internalScore ?? 0}/${s.internalMax}`
-              : "—";
-            const tot = s.absent ? "AB" : `${s.score ?? 0}/${s.maxMarks}`;
-            const pct = s.absent ? "-" : `${s.percentage}%`;
-            return `${s.subject.padEnd(18)} ${ex.padStart(6)}  ${it.padStart(5)}  ${tot.padStart(7)}  ${pct.padStart(5)}  ${s.grade}`;
-          }),
-        ]
-      : [
-          "Subject                  Score    Max      %   Grade",
-          ...examCard.subjects.map((s) => {
-            const sc = s.absent ? "AB" : String(s.score ?? "");
-            const pct = s.absent ? "-" : `${s.percentage}%`;
-            return `${s.subject.padEnd(24)} ${sc.padStart(5)}  ${String(s.maxMarks).padStart(5)}  ${pct.padStart(5)}   ${s.grade}`;
-          }),
-        ]),
-    "--------------------------------------------------",
-    `Total Marks   : ${examCard.totalObtained} / ${examCard.totalMax}`,
-    `Percentage    : ${examCard.percentage}%`,
-    `Overall Grade : ${examCard.overallGrade}`,
-    `Result Status : ${examCard.resultStatus}`,
-    "==================================================",
-  ];
-
-  return {
-    filename,
-    title,
-    htmlBody,
-    plainText: plainLines.join("\n"),
-  };
-}
-
-interface ProgressCardViewProps {
-  student: ErpStudentProgressResponse["student"];
-  examCard: ErpProgressExamCard;
-  compactHeaderActionOnly?: boolean;
-  onExportMessage?: (msg: string) => void;
-}
-
 export function ProgressCardView({
   student,
   examCard,
   compactHeaderActionOnly = false,
   onExportMessage,
 }: ProgressCardViewProps) {
+  const [isExporting, setIsExporting] = useState(false);
   const isSa = isSummativeExamCard(examCard);
 
-  const handlePrint = async () => {
-    const res = await printFormattedDocument(
-      buildProgressCardExport(student, examCard)
-    );
-    if (res.method === "share") {
-      onExportMessage?.("Opened share / save sheet for Progress Card.");
-    } else if (res.method === "modal") {
-      onExportMessage?.("Progress Card ready to copy or save.");
-    }
-  };
-
-  const handleDownload = async () => {
-    const res = await downloadFormattedDocument(
-      buildProgressCardExport(student, examCard)
-    );
-    if (res.method === "share") {
-      onExportMessage?.("Progress Card shared / saved.");
-    } else if (res.method === "download") {
-      onExportMessage?.("Downloaded Progress Card HTML.");
+  const handleExportPdf = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const res = await downloadProgressCardPdf({ student, examCard });
+      if (res.method === "share") {
+        onExportMessage?.(`Opened share / save sheet for ${res.filename}.`);
+      } else if (res.method === "download") {
+        onExportMessage?.(`Downloaded ${res.filename}.`);
+      }
+    } catch (err) {
+      onExportMessage?.(
+        err instanceof Error ? err.message : "Could not generate Progress Card PDF."
+      );
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -213,11 +77,17 @@ export function ProgressCardView({
           {compactHeaderActionOnly && (
             <button
               type="button"
-              onClick={handlePrint}
-              className="p-2 rounded-xl bg-white border border-amber-300 text-[#244B3C] print:hidden shrink-0"
-              aria-label="Print Progress Card"
+              disabled={isExporting}
+              onClick={handleExportPdf}
+              className="px-3 py-1.5 rounded-xl bg-[#244B3C] text-white text-[11px] font-bold flex items-center gap-1.5 print:hidden shrink-0 disabled:opacity-60"
+              aria-label="Download Progress Card PDF"
             >
-              <Printer className="w-4 h-4" />
+              {isExporting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>PDF</span>
             </button>
           )}
         </div>
@@ -403,19 +273,25 @@ export function ProgressCardView({
           <div className="flex flex-col sm:flex-row gap-2 pt-1 print:hidden">
             <button
               type="button"
-              onClick={handlePrint}
-              className="flex-1 py-2.5 px-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+              disabled={isExporting}
+              onClick={handleExportPdf}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
             >
-              <Printer className="w-4 h-4" />
-              <span>Print Progress Card</span>
+              {isExporting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Download PDF Progress Card</span>
             </button>
             <button
               type="button"
-              onClick={handleDownload}
-              className="flex-1 py-2.5 px-3 rounded-xl bg-[#FDF6EC] border border-amber-300 text-[#244B3C] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-amber-50"
+              disabled={isExporting}
+              onClick={handleExportPdf}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-[#FDF6EC] border border-amber-300 text-[#244B3C] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-amber-50 disabled:opacity-60"
             >
-              <Download className="w-4 h-4" />
-              <span>Download Summary</span>
+              <Printer className="w-4 h-4" />
+              <span>Print / Share PDF</span>
             </button>
           </div>
         )}

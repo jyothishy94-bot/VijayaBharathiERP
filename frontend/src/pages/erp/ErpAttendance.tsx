@@ -8,6 +8,8 @@ import {
   CheckCheck,
   CheckCircle2,
   Loader2,
+  Lock,
+  MessageCircle,
   Save,
   Sun,
   UserPlus,
@@ -20,6 +22,7 @@ import {
   AttendanceDayType,
   AttendanceStatus,
   ClassAttendanceResponse,
+  ClassAttendanceStudent,
   ClassAttendanceSummaryResponse,
   ErpUser,
   fetchClassAttendance,
@@ -106,7 +109,7 @@ export default function ErpAttendance() {
       setHolidayReason(res.holidayReason || "");
       const initial: Record<string, AttendanceStatus> = {};
       res.students.forEach((stu) => {
-        initial[stu.admissionNo] = stu.status || "Present";
+        initial[stu.admissionNo] = stu.status === "Absent" ? "Absent" : "Present";
       });
       setDraftRecords(initial);
     } catch (err: any) {
@@ -148,23 +151,27 @@ export default function ErpAttendance() {
   const liveCounts = useMemo(() => {
     let present = 0;
     let absent = 0;
-    let late = 0;
     students.forEach((stu) => {
       const st = draftRecords[stu.admissionNo] || "Present";
-      if (st === "Present") present += 1;
-      else if (st === "Absent") absent += 1;
-      else if (st === "Late") late += 1;
+      if (st === "Absent") absent += 1;
+      else present += 1;
     });
-    return { total: students.length, present, absent, late };
+    return { total: students.length, present, absent };
   }, [students, draftRecords]);
 
   if (!user || user.role === "parent") return null;
 
+  const isLockedForTeacher =
+    user.role === "teacher" &&
+    Boolean(attendanceData?.alreadyMarked || attendanceData?.lockedForTeacher);
+
   const setStudentStatus = (admissionNo: string, status: AttendanceStatus) => {
+    if (isLockedForTeacher) return;
     setDraftRecords((prev) => ({ ...prev, [admissionNo]: status }));
   };
 
   const handleMarkAll = (status: AttendanceStatus) => {
+    if (isLockedForTeacher) return;
     const next: Record<string, AttendanceStatus> = {};
     students.forEach((stu) => {
       next[stu.admissionNo] = status;
@@ -172,7 +179,27 @@ export default function ErpAttendance() {
     setDraftRecords(next);
   };
 
+  const handleSendWhatsApp = (stu: ClassAttendanceStudent) => {
+    const rawDigits = String(stu.phone || "").replace(/\D/g, "");
+    if (!rawDigits || rawDigits.length < 10) {
+      toast({
+        title: "Parent Phone Missing",
+        description: "No parent phone number registered for this student.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const cleanPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
+    const msg = `Dear ${stu.guardianName || "Parent"}, your ward ${stu.studentName} (${grade} - Section ${section}, Adm No: ${stu.admissionNo}) was marked ABSENT on ${date}. Kindly inform the school office if needed. - Vijaya Bharathi EM High School, Madanapalle`;
+    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+    const opened = window.open(url, "_blank", "noopener,noreferrer");
+    if (!opened) {
+      window.location.href = url;
+    }
+  };
+
   const handleSaveHoliday = async () => {
+    if (isLockedForTeacher) return;
     setIsSaving(true);
     setErrorMsg("");
     try {
@@ -201,7 +228,7 @@ export default function ErpAttendance() {
   };
 
   const handleSaveAttendance = async () => {
-    if (students.length === 0) return;
+    if (students.length === 0 || isLockedForTeacher) return;
     setIsSaving(true);
     setErrorMsg("");
     try {
@@ -214,7 +241,7 @@ export default function ErpAttendance() {
       });
       toast({
         title: "Attendance Saved",
-        description: `${grade} – Section ${section} (${date}): ${res.summary?.present ?? 0} Present, ${res.summary?.absent ?? 0} Absent, ${res.summary?.late ?? 0} Late.`,
+        description: `${grade} – Section ${section} (${date}): ${res.summary?.present ?? 0} Present, ${res.summary?.absent ?? 0} Absent.`,
       });
       await loadDailyAttendance();
     } catch (err: any) {
@@ -371,6 +398,19 @@ export default function ErpAttendance() {
           </div>
         ) : (
           <>
+            {/* Teacher Date Lock Banner */}
+            {isLockedForTeacher && (
+              <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex items-start gap-2.5 text-amber-900 shadow-sm">
+                <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="text-xs leading-relaxed">
+                  <p className="font-bold">Attendance Locked for {date}</p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    Attendance for this date has already been submitted and cannot be edited by teachers. Contact the Principal if any correction is needed. You can still send WhatsApp absence alerts below.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Step 1: Day Status Gate (Working Day vs Holiday) */}
             <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-2.5">
               <div className="flex items-center justify-between">
@@ -385,8 +425,9 @@ export default function ErpAttendance() {
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
+                  disabled={isLockedForTeacher}
                   onClick={() => setDayType("working")}
-                  className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 ${
+                  className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 disabled:opacity-60 ${
                     dayType === "working"
                       ? "bg-[#F0FDF4] border-[#244B3C] shadow-sm"
                       : "bg-slate-50 border-slate-200 opacity-80"
@@ -411,6 +452,7 @@ export default function ErpAttendance() {
 
                 <button
                   type="button"
+                  disabled={isLockedForTeacher}
                   onClick={() => {
                     setDayType("holiday");
                     if (!holidayReason.trim()) {
@@ -419,7 +461,7 @@ export default function ErpAttendance() {
                       );
                     }
                   }}
-                  className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 ${
+                  className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 disabled:opacity-60 ${
                     dayType === "holiday"
                       ? "bg-[#FFFBEB] border-[#F59E0B] shadow-sm"
                       : "bg-slate-50 border-slate-200 opacity-80"
@@ -478,8 +520,9 @@ export default function ErpAttendance() {
                       <button
                         key={preset}
                         type="button"
+                        disabled={isLockedForTeacher}
                         onClick={() => setHolidayReason(preset)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-60 ${
                           holidayReason.trim() === preset
                             ? "bg-[#F59E0B] border-[#F59E0B] text-white"
                             : "bg-white border-amber-200 text-slate-700"
@@ -498,10 +541,11 @@ export default function ErpAttendance() {
                   </label>
                   <input
                     type="text"
+                    disabled={isLockedForTeacher}
                     value={holidayReason}
                     onChange={(e) => setHolidayReason(e.target.value)}
                     placeholder="e.g. Sunday, Festival Holiday, Public Holiday"
-                    className="w-full px-3.5 py-2.5 bg-white border border-amber-300 focus:border-[#244B3C] rounded-xl text-sm text-slate-900 outline-none"
+                    className="w-full px-3.5 py-2.5 bg-white border border-amber-300 focus:border-[#244B3C] rounded-xl text-sm text-slate-900 outline-none disabled:opacity-60"
                   />
                 </div>
 
@@ -523,7 +567,7 @@ export default function ErpAttendance() {
                 <div className="space-y-2 pt-1">
                   <button
                     type="button"
-                    disabled={isSaving}
+                    disabled={isSaving || isLockedForTeacher}
                     onClick={handleSaveHoliday}
                     className="w-full py-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
                   >
@@ -531,6 +575,11 @@ export default function ErpAttendance() {
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
                         <span>Saving Holiday...</span>
+                      </>
+                    ) : isLockedForTeacher ? (
+                      <>
+                        <Lock className="w-4 h-4" />
+                        <span>Holiday Locked (Principal Only)</span>
                       </>
                     ) : (
                       <>
@@ -540,20 +589,22 @@ export default function ErpAttendance() {
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setDayType("working")}
-                    className="w-full py-2 text-xs font-bold text-[#244B3C] hover:underline"
-                  >
-                    Switch to Working Day instead
-                  </button>
+                  {!isLockedForTeacher && (
+                    <button
+                      type="button"
+                      onClick={() => setDayType("working")}
+                      className="w-full py-2 text-xs font-bold text-[#244B3C] hover:underline"
+                    >
+                      Switch to Working Day instead
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
               /* Branch B: Working Day Roll Call */
               <>
-                {/* Live Counter Strip */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm grid grid-cols-4 gap-2 text-center">
+                {/* Live Counter Strip (Total / Present / Absent) */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-sm grid grid-cols-3 gap-2 text-center">
                   <div>
                     <p className="text-base font-bold text-slate-900">{liveCounts.total}</p>
                     <p className="text-[10px] font-semibold text-slate-500 uppercase">
@@ -572,12 +623,6 @@ export default function ErpAttendance() {
                     <p className="text-base font-bold text-rose-600">{liveCounts.absent}</p>
                     <p className="text-[10px] font-semibold text-rose-600 uppercase">
                       Absent
-                    </p>
-                  </div>
-                  <div className="border-l border-slate-200">
-                    <p className="text-base font-bold text-amber-600">{liveCounts.late}</p>
-                    <p className="text-[10px] font-semibold text-amber-600 uppercase">
-                      Late
                     </p>
                   </div>
                 </div>
@@ -608,16 +653,18 @@ export default function ErpAttendance() {
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
+                        disabled={isLockedForTeacher}
                         onClick={() => handleMarkAll("Present")}
-                        className="py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5"
+                        className="py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
                         <CheckCheck className="w-4 h-4" />
                         <span>All Present</span>
                       </button>
                       <button
                         type="button"
+                        disabled={isLockedForTeacher}
                         onClick={() => handleMarkAll("Absent")}
-                        className="py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5"
+                        className="py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
                         <XCircle className="w-4 h-4" />
                         <span>All Absent</span>
@@ -630,61 +677,73 @@ export default function ErpAttendance() {
                       return (
                         <div
                           key={stu.admissionNo}
-                          className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3"
+                          className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-amber-200 text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
-                                #{stu.rollNo || "—"}
-                              </span>
-                              <p className="font-bold text-sm text-slate-900 truncate">
-                                {stu.studentName}
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-amber-200 text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
+                                  #{stu.rollNo || "—"}
+                                </span>
+                                <p className="font-bold text-sm text-slate-900 truncate">
+                                  {stu.studentName}
+                                </p>
+                              </div>
+                              <p className="text-[11px] font-mono text-slate-500 mt-1">
+                                {stu.admissionNo}
                               </p>
                             </div>
-                            <p className="text-[11px] font-mono text-slate-500 mt-1">
-                              {stu.admissionNo}
-                            </p>
+
+                            {/* 2 Status Pills: P / A */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isLockedForTeacher}
+                                onClick={() => setStudentStatus(stu.admissionNo, "Present")}
+                                className={`w-11 h-10 rounded-xl text-xs font-extrabold border transition-all disabled:opacity-75 ${
+                                  current === "Present"
+                                    ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
+                                    : "bg-slate-50 border-slate-200 text-slate-500"
+                                }`}
+                                aria-label={`Mark ${stu.studentName} Present`}
+                              >
+                                P
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLockedForTeacher}
+                                onClick={() => setStudentStatus(stu.admissionNo, "Absent")}
+                                className={`w-11 h-10 rounded-xl text-xs font-extrabold border transition-all disabled:opacity-75 ${
+                                  current === "Absent"
+                                    ? "bg-rose-600 border-rose-600 text-white shadow-sm"
+                                    : "bg-slate-50 border-slate-200 text-slate-500"
+                                }`}
+                                aria-label={`Mark ${stu.studentName} Absent`}
+                              >
+                                A
+                              </button>
+                            </div>
                           </div>
 
-                          {/* 3 Large Status Pills: P / A / L */}
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setStudentStatus(stu.admissionNo, "Present")}
-                              className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
-                                current === "Present"
-                                  ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
-                                  : "bg-slate-50 border-slate-200 text-slate-500"
-                              }`}
-                              aria-label={`Mark ${stu.studentName} Present`}
-                            >
-                              P
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setStudentStatus(stu.admissionNo, "Absent")}
-                              className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
-                                current === "Absent"
-                                  ? "bg-rose-600 border-rose-600 text-white shadow-sm"
-                                  : "bg-slate-50 border-slate-200 text-slate-500"
-                              }`}
-                              aria-label={`Mark ${stu.studentName} Absent`}
-                            >
-                              A
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setStudentStatus(stu.admissionNo, "Late")}
-                              className={`w-10 h-10 rounded-xl text-xs font-extrabold border transition-all ${
-                                current === "Late"
-                                  ? "bg-amber-500 border-amber-500 text-white shadow-sm"
-                                  : "bg-slate-50 border-slate-200 text-slate-500"
-                              }`}
-                              aria-label={`Mark ${stu.studentName} Late`}
-                            >
-                              L
-                            </button>
-                          </div>
+                          {/* One-Tap WhatsApp Alert when Absent */}
+                          {current === "Absent" && (
+                            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-slate-600 truncate">
+                                Parent:{" "}
+                                <span className="font-mono font-semibold text-slate-800">
+                                  {stu.phone || "Not registered"}
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleSendWhatsApp(stu)}
+                                className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shrink-0"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>WhatsApp</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -693,7 +752,7 @@ export default function ErpAttendance() {
                     <div className="sticky bottom-12 z-20 pt-2">
                       <button
                         type="button"
-                        disabled={isSaving}
+                        disabled={isSaving || isLockedForTeacher}
                         onClick={handleSaveAttendance}
                         className="w-full py-3.5 rounded-2xl bg-[#244B3C] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg disabled:opacity-60"
                       >
@@ -701,6 +760,11 @@ export default function ErpAttendance() {
                           <>
                             <Loader2 className="w-4 h-4 animate-spin" />
                             <span>Saving Attendance...</span>
+                          </>
+                        ) : isLockedForTeacher ? (
+                          <>
+                            <Lock className="w-4 h-4" />
+                            <span>Attendance Locked (Principal Only)</span>
                           </>
                         ) : (
                           <>
@@ -800,9 +864,6 @@ export default function ErpAttendance() {
                 </span>
                 <span className="text-rose-600 font-semibold">
                   Absent: {stu.absent}
-                </span>
-                <span className="text-amber-600 font-semibold">
-                  Late Comers: {stu.late}
                 </span>
               </div>
             </div>

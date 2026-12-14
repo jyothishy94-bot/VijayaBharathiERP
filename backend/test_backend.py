@@ -2,7 +2,7 @@ import unittest
 import json
 import os
 import shutil
-from app import app, SEATS_FILE, DOCX_FILE, ERP_USERS_TMP_FILE, ERP_STUDENTS_TMP_FILE, ERP_ATTENDANCE_TMP_FILE, ERP_FEES_TMP_FILE, ERP_EXAMS_TMP_FILE
+from app import app, SEATS_FILE, DOCX_FILE, ERP_USERS_TMP_FILE, ERP_TEACHERS_TMP_FILE, ERP_STUDENTS_TMP_FILE, ERP_ATTENDANCE_TMP_FILE, ERP_FEES_TMP_FILE, ERP_EXAMS_TMP_FILE
 
 class TestBackend(unittest.TestCase):
     def setUp(self):
@@ -22,6 +22,12 @@ class TestBackend(unittest.TestCase):
             with open(ERP_USERS_TMP_FILE, "r") as f:
                 self.erp_users_backup = f.read()
             os.remove(ERP_USERS_TMP_FILE)
+
+        self.erp_teachers_backup = None
+        if os.path.exists(ERP_TEACHERS_TMP_FILE):
+            with open(ERP_TEACHERS_TMP_FILE, "r") as f:
+                self.erp_teachers_backup = f.read()
+            os.remove(ERP_TEACHERS_TMP_FILE)
 
         self.erp_students_backup = None
         if os.path.exists(ERP_STUDENTS_TMP_FILE):
@@ -78,6 +84,12 @@ class TestBackend(unittest.TestCase):
                 f.write(self.erp_users_backup)
         elif os.path.exists(ERP_USERS_TMP_FILE):
             os.remove(ERP_USERS_TMP_FILE)
+
+        if self.erp_teachers_backup is not None:
+            with open(ERP_TEACHERS_TMP_FILE, "w") as f:
+                f.write(self.erp_teachers_backup)
+        elif os.path.exists(ERP_TEACHERS_TMP_FILE):
+            os.remove(ERP_TEACHERS_TMP_FILE)
 
         if self.erp_students_backup is not None:
             with open(ERP_STUDENTS_TMP_FILE, "w") as f:
@@ -202,13 +214,28 @@ class TestBackend(unittest.TestCase):
             removed_staff = self.app.get("/api/erp/staff", headers={"X-ERP-Token": staff_token})
             self.assertEqual(removed_staff.status_code, 404)
 
-            # 3. Hardcoded teacher1 login & seamless Principal token auth for Website Settings & Notices
+            # 3. Principal creates teacher1 in erp_teachers & teacher1 logs in
+            create_t = self.app.post(
+                "/api/erp/teachers",
+                data=json.dumps({
+                    "username": "teacher1",
+                    "password": "vbhs@teacher1",
+                    "name": "Class Teacher",
+                    "title": "Class Teacher",
+                    "assignedGrade": "Class 9",
+                    "assignedSection": "D",
+                }),
+                headers={"X-ERP-Token": staff_token},
+                content_type="application/json",
+            )
+            self.assertEqual(create_t.status_code, 201)
+
             t_login = self.app.post(
                 "/api/erp/login",
                 data=json.dumps({
                     "loginType": "staff",
                     "username": "teacher1",
-                    "password": app_module.HARDCODED_ERP_STAFF["teacher1"]["password"],
+                    "password": "vbhs@teacher1",
                 }),
                 content_type="application/json",
             )
@@ -217,6 +244,12 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(t_data["user"]["assignedGrade"], "Class 9")
             self.assertEqual(t_data["user"]["assignedSection"], "D")
             teacher_token = t_data["token"]
+
+            # Teachers cannot list or create teacher logins
+            self.assertEqual(
+                self.app.get("/api/erp/teachers", headers={"X-ERP-Token": teacher_token}).status_code,
+                403,
+            )
 
             # Principal ERP token authorizes admin website settings endpoints without X-Admin-Password
             admin_msgs = self.app.get("/api/admin/messages", headers={"X-ERP-Token": staff_token})
@@ -322,7 +355,7 @@ class TestBackend(unittest.TestCase):
             self.assertTrue(sun_data["isDefaultSunday"])
             self.assertEqual(sun_data["holidayReason"], "Sunday")
 
-            # Weekday 2026-12-14 defaults to Working Day
+            # Weekday 2026-12-14 defaults to Working Day & includes student phone
             mon_get = self.app.get(
                 "/api/erp/attendance?grade=Class%206&section=B&date=2026-12-14",
                 headers={"X-ERP-Token": teacher_token},
@@ -332,7 +365,24 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(mon_data["dayType"], "working")
             self.assertFalse(mon_data["isDefaultSunday"])
             self.assertFalse(mon_data["alreadyMarked"])
+            self.assertFalse(mon_data["lockedForTeacher"])
             self.assertEqual(mon_data["students"][0]["status"], "Present")
+            self.assertEqual(mon_data["students"][0]["phone"], "9876543210")
+
+            # "Late" status is rejected
+            bad_late = self.app.post(
+                "/api/erp/attendance",
+                data=json.dumps({
+                    "grade": "Class 6",
+                    "section": "B",
+                    "date": "2026-12-12",
+                    "dayType": "working",
+                    "records": {"VBHS-9001": "Late"},
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(bad_late.status_code, 400)
 
             roll_save_1 = self.app.post(
                 "/api/erp/attendance",
@@ -362,6 +412,41 @@ class TestBackend(unittest.TestCase):
                 content_type="application/json",
             )
             self.assertEqual(roll_save_2.status_code, 200)
+
+            # Once saved, teacher cannot re-edit 2026-12-14 (lockedForTeacher == True), but Principal can
+            locked_get = self.app.get(
+                "/api/erp/attendance?grade=Class%206&section=B&date=2026-12-14",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertTrue(json.loads(locked_get.data)["lockedForTeacher"])
+
+            teacher_edit_locked = self.app.post(
+                "/api/erp/attendance",
+                data=json.dumps({
+                    "grade": "Class 6",
+                    "section": "B",
+                    "date": "2026-12-14",
+                    "dayType": "working",
+                    "records": {"VBHS-9001": "Present"},
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(teacher_edit_locked.status_code, 403)
+
+            principal_edit_locked = self.app.post(
+                "/api/erp/attendance",
+                data=json.dumps({
+                    "grade": "Class 6",
+                    "section": "B",
+                    "date": "2026-12-14",
+                    "dayType": "working",
+                    "records": {"VBHS-9001": "Absent"},
+                }),
+                headers={"X-ERP-Token": staff_token},
+                content_type="application/json",
+            )
+            self.assertEqual(principal_edit_locked.status_code, 200)
 
             # Principal marks 2026-12-15 as Holiday across all classes
             hol_save = self.app.post(
@@ -431,6 +516,15 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(fee_struct.status_code, 200)
             self.assertEqual(json.loads(fee_struct.data)["updatedCount"], 1)
 
+            # Teacher cannot configure fee structure (403), but can collect fees (201)
+            teacher_fee_struct = self.app.post(
+                "/api/erp/fees/structure",
+                data=json.dumps({"admissionNo": "VBHS-9001", "totalFee": 15000, "concession": 0}),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(teacher_fee_struct.status_code, 403)
+
             fee_pay = self.app.post(
                 "/api/erp/fees/payment",
                 data=json.dumps({
@@ -441,7 +535,7 @@ class TestBackend(unittest.TestCase):
                     "date": "2026-12-13",
                     "remarks": "Term 1",
                 }),
-                headers={"X-ERP-Token": staff_token},
+                headers={"X-ERP-Token": teacher_token},
                 content_type="application/json",
             )
             self.assertEqual(fee_pay.status_code, 201)
@@ -568,6 +662,40 @@ class TestBackend(unittest.TestCase):
                 headers={"X-ERP-Token": parent_token},
             )
             self.assertEqual(forbidden_prog.status_code, 403)
+
+            # Student-wise all-subjects marks entry & strict examName selection in progress
+            stu_marks_get = self.app.get(
+                "/api/erp/exams/student-marks?examName=FA-2&grade=Class%206&section=B&admissionNo=VBHS-9001",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertEqual(stu_marks_get.status_code, 200)
+            stu_marks_data = json.loads(stu_marks_get.data)
+            self.assertEqual(len(stu_marks_data["subjects"]), 8)
+
+            stu_marks_save = self.app.post(
+                "/api/erp/exams/student-marks",
+                data=json.dumps({
+                    "examName": "FA-2",
+                    "grade": "Class 6",
+                    "section": "B",
+                    "admissionNo": "VBHS-9001",
+                    "entries": [
+                        {"subject": "Telugu", "score": 21, "absent": False},
+                        {"subject": "Hindi", "score": 22, "absent": False},
+                    ],
+                }),
+                headers={"X-ERP-Token": teacher_token},
+                content_type="application/json",
+            )
+            self.assertEqual(stu_marks_save.status_code, 200)
+            self.assertEqual(json.loads(stu_marks_save.data)["savedCount"], 2)
+
+            strict_fa4 = self.app.get(
+                "/api/erp/exams/progress/VBHS-9001?examName=FA-4",
+                headers={"X-ERP-Token": teacher_token},
+            )
+            self.assertEqual(strict_fa4.status_code, 200)
+            self.assertEqual(json.loads(strict_fa4.data)["selectedExam"], "FA-4")
         finally:
             app_module.ADMIN_PASSWORD = orig_pw
             app_module._erp_seeded_done = orig_seeded
@@ -601,12 +729,26 @@ class TestBackend(unittest.TestCase):
             self.assertEqual(staff_res.status_code, 200)
             principal_token = json.loads(staff_res.data)["token"]
 
+            self.app.post(
+                "/api/erp/teachers",
+                data=json.dumps({
+                    "username": "teacher1",
+                    "password": "vbhs@teacher1",
+                    "name": "Class Teacher",
+                    "title": "Class Teacher",
+                    "assignedGrade": "Class 9",
+                    "assignedSection": "D",
+                }),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+
             t_res = self.app.post(
                 "/api/erp/login",
                 data=json.dumps({
                     "loginType": "staff",
                     "username": "teacher1",
-                    "password": app_module.HARDCODED_ERP_STAFF["teacher1"]["password"],
+                    "password": "vbhs@teacher1",
                 }),
                 content_type="application/json",
             )

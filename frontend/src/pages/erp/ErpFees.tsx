@@ -164,6 +164,7 @@ export default function ErpFees() {
   if (!user || user.role === "parent") return null;
 
   const isPrincipal = user.role === "principal";
+  const canCollectFees = user.role === "principal" || user.role === "teacher";
 
   const openClassStructureModal = () => {
     setStructureMode("class");
@@ -512,7 +513,7 @@ export default function ErpFees() {
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-2">
-                  {isPrincipal && (
+                  {canCollectFees && (
                     <button
                       type="button"
                       onClick={() => openCollectModal(stu)}

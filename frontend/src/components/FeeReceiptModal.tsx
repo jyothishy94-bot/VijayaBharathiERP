@@ -1,12 +1,9 @@
-import React from "react";
-import { Download, Printer, X, CheckCircle2 } from "lucide-react";
+import React, { useState } from "react";
+import { Download, Printer, X, CheckCircle2, Loader2 } from "lucide-react";
 import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
 import { ErpFeePayment } from "@/lib/erpApi";
-import {
-  downloadFormattedDocument,
-  escapeHtml,
-  printFormattedDocument,
-} from "@/lib/exportDoc";
+import { downloadFeeReceiptPdf } from "@/lib/pdfGenerator";
+import { useToast } from "@/hooks/use-toast";
 
 export interface ReceiptStudentInfo {
   admissionNo: string;
@@ -45,79 +42,46 @@ export function FeeReceiptModal({
   paidAmount,
   balanceDue,
 }: FeeReceiptModalProps) {
+  const { toast } = useToast();
+  const [isExporting, setIsExporting] = useState(false);
+
   if (!isOpen || !payment || !student) return null;
 
   const netPayable = Math.max(0, totalFee - concession);
 
-  const buildReceiptExportPayload = () => {
-    const plainLines = [
-      "==================================================",
-      "   VIJAYA BHARATHI ENGLISH MEDIUM HIGH SCHOOL",
-      "           Madanapalle, Andhra Pradesh",
-      "              OFFICIAL FEE RECEIPT",
-      "==================================================",
-      `Receipt No.   : ${payment.receiptNo}`,
-      `Payment Date  : ${payment.date}`,
-      `Student Name  : ${student.studentName}`,
-      `Admission No. : ${student.admissionNo}`,
-      `Class & Sec   : ${student.grade} - Section ${student.section}`,
-      student.guardianName ? `Parent/Guard. : ${student.guardianName}` : "",
-      "--------------------------------------------------",
-      `Fee Head      : ${payment.feeHead}`,
-      `Payment Mode  : ${payment.paymentMode}`,
-      `Amount Paid   : INR ${payment.amount.toLocaleString("en-IN")}`,
-      payment.remarks ? `Remarks       : ${payment.remarks}` : "",
-      "--------------------------------------------------",
-      `Net Annual Fee: INR ${netPayable.toLocaleString("en-IN")} (Total: ${totalFee}, Conc: ${concession})`,
-      `Total Paid    : INR ${paidAmount.toLocaleString("en-IN")}`,
-      `Balance Due   : INR ${balanceDue.toLocaleString("en-IN")}`,
-      "--------------------------------------------------",
-      `Recorded By   : ${payment.recordedBy || "Principal Office"}`,
-      "Status        : PAID & VERIFIED",
-      "==================================================",
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    const htmlBody = `
-      <div style="display:flex;justify-content:space-between;background:#FDF6EC;border:1px solid #fde68a;border-radius:10px;padding:12px;font-size:13px;">
-        <div><strong>Receipt No.:</strong> ${escapeHtml(payment.receiptNo)}</div>
-        <div><strong>Date:</strong> ${escapeHtml(payment.date)}</div>
-      </div>
-      <table>
-        <tbody>
-          <tr><th>Student Name</th><td><strong>${escapeHtml(student.studentName)}</strong></td></tr>
-          <tr><th>Admission No.</th><td>${escapeHtml(student.admissionNo)}</td></tr>
-          <tr><th>Class &amp; Section</th><td>${escapeHtml(student.grade)} - Section ${escapeHtml(student.section)}</td></tr>
-          ${student.guardianName ? `<tr><th>Parent / Guardian</th><td>${escapeHtml(student.guardianName)}</td></tr>` : ""}
-          <tr><th>Fee Head</th><td><strong>${escapeHtml(payment.feeHead)}</strong></td></tr>
-          <tr><th>Payment Mode</th><td>${escapeHtml(payment.paymentMode)}</td></tr>
-          ${payment.remarks ? `<tr><th>Remarks</th><td>${escapeHtml(payment.remarks)}</td></tr>` : ""}
-          <tr><th>Amount Paid</th><td><strong style="color:#047857;font-size:16px;">${escapeHtml(formatINR(payment.amount))}</strong></td></tr>
-        </tbody>
-      </table>
-      <div class="summary-grid">
-        <div class="summary-box"><div class="summary-label">Net Fee</div><div class="summary-value">${escapeHtml(formatINR(netPayable))}</div></div>
-        <div class="summary-box"><div class="summary-label">Total Paid</div><div class="summary-value">${escapeHtml(formatINR(paidAmount))}</div></div>
-        <div class="summary-box"><div class="summary-label">Balance Due</div><div class="summary-value">${escapeHtml(formatINR(balanceDue))}</div></div>
-      </div>
-      <p style="margin-top:16px;font-size:12px;color:#475569;">Status: <strong>PAID &amp; VERIFIED</strong> &bull; Recorded By: ${escapeHtml(payment.recordedBy || "Principal Office")}</p>
-    `;
-
-    return {
-      filename: `${payment.receiptNo}_${student.admissionNo}`,
-      title: `Fee Receipt ${payment.receiptNo}`,
-      htmlBody,
-      plainText: plainLines,
-    };
-  };
-
-  const handlePrint = async () => {
-    await printFormattedDocument(buildReceiptExportPayload());
-  };
-
-  const handleDownloadSummary = async () => {
-    await downloadFormattedDocument(buildReceiptExportPayload());
+  const handleDownloadPdf = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const res = await downloadFeeReceiptPdf({
+        payment,
+        student,
+        totalFee,
+        concession,
+        paidAmount,
+        balanceDue,
+      });
+      if (res.method === "share") {
+        toast({
+          title: "PDF Receipt Ready",
+          description: `Opened share / save sheet for ${res.filename}.`,
+        });
+      } else if (res.method === "download") {
+        toast({
+          title: "PDF Downloaded",
+          description: `Saved ${res.filename}.`,
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "PDF Export Failed",
+        description:
+          err instanceof Error ? err.message : "Could not generate receipt PDF.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   return (
@@ -288,19 +252,25 @@ export function FeeReceiptModal({
         <div className="p-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row gap-2 print:hidden">
           <button
             type="button"
-            onClick={handlePrint}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+            disabled={isExporting}
+            onClick={handleDownloadPdf}
+            className="flex-1 py-2.5 px-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
           >
-            <Printer className="w-4 h-4" />
-            <span>Print / Save PDF Receipt</span>
+            {isExporting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>Download PDF Receipt</span>
           </button>
           <button
             type="button"
-            onClick={handleDownloadSummary}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-[#FDF6EC] border border-amber-300 text-[#244B3C] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-amber-50"
+            disabled={isExporting}
+            onClick={handleDownloadPdf}
+            className="flex-1 py-2.5 px-3 rounded-xl bg-[#FDF6EC] border border-amber-300 text-[#244B3C] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-amber-50 disabled:opacity-60"
           >
-            <Download className="w-4 h-4" />
-            <span>Download Receipt Summary</span>
+            <Printer className="w-4 h-4" />
+            <span>Print / Share PDF</span>
           </button>
         </div>
       </div>

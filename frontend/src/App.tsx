@@ -46,6 +46,7 @@ import ErpFees from "@/pages/erp/ErpFees";
 import ErpStudentFees from "@/pages/erp/ErpStudentFees";
 import ErpMarks from "@/pages/erp/ErpMarks";
 import ErpStudentMarks from "@/pages/erp/ErpStudentMarks";
+import ErpTeachers from "@/pages/erp/ErpTeachers";
 import WebsiteSettingsHub from "@/pages/erp/website/WebsiteSettingsHub";
 import WebsiteAdmissions from "@/pages/erp/website/WebsiteAdmissions";
 import WebsiteGalleryMemories from "@/pages/erp/website/WebsiteGalleryMemories";
@@ -94,6 +95,7 @@ function AppRouter() {
           <Route path="/marks" component={ErpMarks} />
           <Route path="/fees" component={ErpFees} />
           <Route path="/notices" component={ErpNotices} />
+          <Route path="/teachers" component={ErpTeachers} />
           <Route path="/website-settings" component={WebsiteSettingsHub} />
           <Route path="/website-settings/admissions" component={WebsiteAdmissions} />
           <Route path="/website-settings/gallery" component={WebsiteGalleryMemories} />

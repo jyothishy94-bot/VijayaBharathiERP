@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import {
+  AlertCircle,
   Award,
   CheckCircle2,
   FileSpreadsheet,
@@ -17,17 +18,17 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import {
   ErpProgressExamCard,
+  ErpStudent,
   ErpStudentProgressResponse,
-  ErpSubjectMarkStudent,
+  ErpStudentSubjectEntry,
   ErpUser,
+  fetchErpStudents,
+  fetchStudentAllSubjectMarks,
   fetchStudentProgressCard,
-  fetchSubjectMarks,
   getStoredErpToken,
   getStoredErpUser,
-  getSubjectMarksScheme,
-  getSubjectsForClassSection,
   isIitEligible,
-  saveSubjectMarks,
+  saveStudentAllSubjectMarks,
 } from "@/lib/erpApi";
 
 const EXAM_OPTIONS = ["FA-1", "FA-2", "SA-1", "FA-3", "FA-4", "SA-2"];
@@ -58,25 +59,11 @@ function calculateLeapGrade(percentage: number): string {
   return "E";
 }
 
-function getSchemeBannerText(
-  examName: string,
-  subject: string,
-  examMax: number,
-  internalMax: number,
-  totalMax: number,
-  hasInternals: boolean
-): string {
-  const isIit = subject === "IIT";
-  if (hasInternals) {
-    return `${examName} • Exam: ${examMax} + Internals: ${internalMax} = Total: ${totalMax}`;
+function getSubjectSchemeLabel(subj: ErpStudentSubjectEntry): string {
+  if (subj.hasInternals) {
+    return `Exam ${subj.examMax} + Int ${subj.internalMax} = ${subj.maxMarks}`;
   }
-  if (isIit) {
-    const isFa = examName.toUpperCase().startsWith("FA");
-    return isFa
-      ? `${examName} • IIT Max Marks: ${totalMax} (No Internals)`
-      : `${examName} • IIT Exam: ${totalMax} (No Internals)`;
-  }
-  return `${examName} • Max Marks: ${totalMax} (No Internals)`;
+  return `Max ${subj.maxMarks}`;
 }
 
 export default function ErpMarks() {
@@ -93,28 +80,25 @@ export default function ErpMarks() {
   const [section, setSection] = useState<string>(
     () => user?.assignedSection || "A"
   );
-  const [subject, setSubject] = useState<string>("Mathematics");
 
-  // Entry state
-  const [students, setStudents] = useState<ErpSubjectMarkStudent[]>([]);
-  const [alreadyEntered, setAlreadyEntered] = useState<boolean>(false);
-  const [enteredByName, setEnteredByName] = useState<string>("");
+  // Class students list & selected student
+  const [classStudents, setClassStudents] = useState<ErpStudent[]>([]);
+  const [isLoadingStudents, setIsLoadingStudents] = useState<boolean>(true);
+  const [selectedStudentAdm, setSelectedStudentAdm] = useState<string>("");
+
+  // Student-wise all-subjects entry state
+  const [subjectEntries, setSubjectEntries] = useState<ErpStudentSubjectEntry[]>([]);
   const [draftScores, setDraftScores] = useState<
     Record<string, { examStr: string; internalStr: string; absent: boolean }>
   >({});
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoadingMarks, setIsLoadingMarks] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
 
   // Preview tab state
-  const [selectedStudentAdm, setSelectedStudentAdm] = useState<string>("");
   const [progressData, setProgressData] =
     useState<ErpStudentProgressResponse | null>(null);
-  const [previewExam, setPreviewExam] = useState<string>("FA-1");
   const [isLoadingPreview, setIsLoadingPreview] = useState<boolean>(false);
-
-  const subjectOptions = getSubjectsForClassSection(grade, section);
-  const scheme = getSubjectMarksScheme(examName, subject);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -126,86 +110,95 @@ export default function ErpMarks() {
     }
   }, [user, setLocation]);
 
-  // Ensure IIT resets to Telugu if class/section becomes ineligible
-  useEffect(() => {
-    if (subject === "IIT" && !isIitEligible(grade, section)) {
-      setSubject("Telugu");
-    }
-  }, [grade, section, subject]);
-
-  const handleGradeChange = (newGrade: string) => {
-    setGrade(newGrade);
-    if (subject === "IIT" && !isIitEligible(newGrade, section)) {
-      setSubject("Telugu");
-    }
-  };
-
-  const handleSectionChange = (newSection: string) => {
-    setSection(newSection);
-    if (subject === "IIT" && !isIitEligible(grade, newSection)) {
-      setSubject("Telugu");
-    }
-  };
-
-  const loadMarksSheet = useCallback(async () => {
-    if (subject === "IIT" && !isIitEligible(grade, section)) {
-      return;
-    }
-    setIsLoading(true);
+  // Load students for chosen Class & Section
+  const loadClassRoster = useCallback(async () => {
+    if (!user || user.role === "parent") return;
+    setIsLoadingStudents(true);
     setErrorMsg("");
     try {
-      const data = await fetchSubjectMarks(examName, grade, section, subject);
-      setStudents(data.students);
-      setAlreadyEntered(data.alreadyEntered);
-      setEnteredByName(data.enteredByName || "");
+      const list = await fetchErpStudents({
+        grade,
+        section,
+        status: "Active",
+      });
+      setClassStudents(list);
+      setSelectedStudentAdm((prev) =>
+        prev && list.some((s) => s.admissionNo === prev)
+          ? prev
+          : list[0]?.admissionNo || ""
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to load class students."
+      );
+      setClassStudents([]);
+      setSelectedStudentAdm("");
+    } finally {
+      setIsLoadingStudents(false);
+    }
+  }, [user, grade, section]);
+
+  useEffect(() => {
+    loadClassRoster();
+  }, [loadClassRoster]);
+
+  // Load all eligible subjects' marks for selected student + exam
+  const loadStudentMarks = useCallback(async () => {
+    if (!user || user.role === "parent" || !selectedStudentAdm) {
+      setSubjectEntries([]);
+      setDraftScores({});
+      return;
+    }
+    setIsLoadingMarks(true);
+    setErrorMsg("");
+    try {
+      const data = await fetchStudentAllSubjectMarks(
+        examName,
+        grade,
+        section,
+        selectedStudentAdm
+      );
+      setSubjectEntries(data.subjects);
       const nextDraft: Record<
         string,
         { examStr: string; internalStr: string; absent: boolean }
       > = {};
-      for (const stu of data.students) {
-        const examVal = data.hasInternals
-          ? stu.examScore !== null && stu.examScore !== undefined
-            ? String(stu.examScore)
+      for (const row of data.subjects) {
+        const examVal = row.hasInternals
+          ? row.examScore !== null && row.examScore !== undefined
+            ? String(row.examScore)
             : ""
-          : stu.score !== null && stu.score !== undefined
-            ? String(stu.score)
+          : row.score !== null && row.score !== undefined
+            ? String(row.score)
             : "";
-        const intVal = data.hasInternals
-          ? stu.internalScore !== null && stu.internalScore !== undefined
-            ? String(stu.internalScore)
+        const intVal = row.hasInternals
+          ? row.internalScore !== null && row.internalScore !== undefined
+            ? String(row.internalScore)
             : ""
           : "";
-        nextDraft[stu.admissionNo] = {
+        nextDraft[row.subject] = {
           examStr: examVal,
           internalStr: intVal,
-          absent: Boolean(stu.absent),
+          absent: Boolean(row.absent),
         };
       }
       setDraftScores(nextDraft);
-      if (data.students.length > 0) {
-        setSelectedStudentAdm((prev) =>
-          prev && data.students.some((s) => s.admissionNo === prev)
-            ? prev
-            : data.students[0].admissionNo
-        );
-      } else {
-        setSelectedStudentAdm("");
-      }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Failed to load subject marks."
+        err instanceof Error ? err.message : "Failed to load student marks."
       );
     } finally {
-      setIsLoading(false);
+      setIsLoadingMarks(false);
     }
-  }, [examName, grade, section, subject]);
+  }, [user, examName, grade, section, selectedStudentAdm]);
 
   useEffect(() => {
-    if (user && user.role !== "parent") {
-      loadMarksSheet();
+    if (activeTab === "entry" && selectedStudentAdm) {
+      loadStudentMarks();
     }
-  }, [user, loadMarksSheet]);
+  }, [activeTab, selectedStudentAdm, loadStudentMarks]);
 
+  // Strictly load the selected exam's Progress Card
   const loadPreviewCard = useCallback(async () => {
     if (!selectedStudentAdm) {
       setProgressData(null);
@@ -213,11 +206,8 @@ export default function ErpMarks() {
     }
     setIsLoadingPreview(true);
     try {
-      const data = await fetchStudentProgressCard(selectedStudentAdm);
+      const data = await fetchStudentProgressCard(selectedStudentAdm, examName);
       setProgressData(data);
-      if (data.selectedExam) {
-        setPreviewExam(data.selectedExam);
-      }
     } catch (err) {
       toast({
         title: "Preview Failed",
@@ -230,7 +220,7 @@ export default function ErpMarks() {
     } finally {
       setIsLoadingPreview(false);
     }
-  }, [selectedStudentAdm, toast]);
+  }, [selectedStudentAdm, examName, toast]);
 
   useEffect(() => {
     if (activeTab === "preview" && selectedStudentAdm) {
@@ -240,20 +230,24 @@ export default function ErpMarks() {
 
   if (!user || user.role === "parent") return null;
 
-  const updateField = (
-    admissionNo: string,
+  const selectedStudentObj = classStudents.find(
+    (s) => s.admissionNo === selectedStudentAdm
+  );
+
+  const updateSubjectField = (
+    subject: string,
     field: "examStr" | "internalStr",
     value: string
   ) => {
     setDraftScores((prev) => {
-      const curr = prev[admissionNo] || {
+      const curr = prev[subject] || {
         examStr: "",
         internalStr: "",
         absent: false,
       };
       return {
         ...prev,
-        [admissionNo]: {
+        [subject]: {
           ...curr,
           [field]: value,
           absent: false,
@@ -262,9 +256,9 @@ export default function ErpMarks() {
     });
   };
 
-  const toggleAbsent = (admissionNo: string) => {
+  const toggleSubjectAbsent = (subject: string) => {
     setDraftScores((prev) => {
-      const curr = prev[admissionNo] || {
+      const curr = prev[subject] || {
         examStr: "",
         internalStr: "",
         absent: false,
@@ -272,7 +266,7 @@ export default function ErpMarks() {
       const nextAbsent = !curr.absent;
       return {
         ...prev,
-        [admissionNo]: {
+        [subject]: {
           examStr: nextAbsent ? "" : curr.examStr,
           internalStr: nextAbsent ? "" : curr.internalStr,
           absent: nextAbsent,
@@ -281,21 +275,30 @@ export default function ErpMarks() {
     });
   };
 
-  const handleSaveMarks = async () => {
+  const handleSaveAllSubjects = async () => {
+    if (!selectedStudentAdm || subjectEntries.length === 0) return;
+
     const entries: Array<{
-      admissionNo: string;
+      subject: string;
       examScore: number | null;
       internalScore: number | null;
       score: number | null;
       absent: boolean;
     }> = [];
 
-    for (const stu of students) {
-      const item = draftScores[stu.admissionNo];
-      if (!item) continue;
+    let hasAnyMarkOrAbsent = false;
+
+    for (const row of subjectEntries) {
+      const item = draftScores[row.subject] || {
+        examStr: "",
+        internalStr: "",
+        absent: false,
+      };
+
       if (item.absent) {
+        hasAnyMarkOrAbsent = true;
         entries.push({
-          admissionNo: stu.admissionNo,
+          subject: row.subject,
           examScore: null,
           internalScore: null,
           score: null,
@@ -304,21 +307,30 @@ export default function ErpMarks() {
         continue;
       }
 
-      if (scheme.hasInternals) {
+      if (row.hasInternals) {
         const examTrim = item.examStr.trim();
         const intTrim = item.internalStr.trim();
-        if (examTrim === "" && intTrim === "") continue;
+        if (examTrim === "" && intTrim === "") {
+          entries.push({
+            subject: row.subject,
+            examScore: null,
+            internalScore: null,
+            score: null,
+            absent: false,
+          });
+          continue;
+        }
 
         const examVal = examTrim === "" ? 0 : Number(examTrim);
         const intVal = intTrim === "" ? 0 : Number(intTrim);
         if (
           Number.isNaN(examVal) ||
           examVal < 0 ||
-          examVal > scheme.examMax
+          examVal > row.examMax
         ) {
           toast({
             title: "Invalid Exam Marks",
-            description: `${stu.studentName}: Exam marks must be between 0 and ${scheme.examMax}.`,
+            description: `${row.subject}: Exam marks must be between 0 and ${row.examMax}.`,
             variant: "destructive",
           });
           return;
@@ -326,18 +338,19 @@ export default function ErpMarks() {
         if (
           Number.isNaN(intVal) ||
           intVal < 0 ||
-          intVal > scheme.internalMax
+          intVal > row.internalMax
         ) {
           toast({
             title: "Invalid Internal Marks",
-            description: `${stu.studentName}: Internals must be between 0 and ${scheme.internalMax}.`,
+            description: `${row.subject}: Internals must be between 0 and ${row.internalMax}.`,
             variant: "destructive",
           });
           return;
         }
+        hasAnyMarkOrAbsent = true;
         const total = Math.round((examVal + intVal) * 10) / 10;
         entries.push({
-          admissionNo: stu.admissionNo,
+          subject: row.subject,
           examScore: examVal,
           internalScore: intVal,
           score: total,
@@ -345,22 +358,32 @@ export default function ErpMarks() {
         });
       } else {
         const scoreTrim = item.examStr.trim();
-        if (scoreTrim === "") continue;
+        if (scoreTrim === "") {
+          entries.push({
+            subject: row.subject,
+            examScore: null,
+            internalScore: null,
+            score: null,
+            absent: false,
+          });
+          continue;
+        }
         const scoreVal = Number(scoreTrim);
         if (
           Number.isNaN(scoreVal) ||
           scoreVal < 0 ||
-          scoreVal > scheme.totalMax
+          scoreVal > row.maxMarks
         ) {
           toast({
             title: "Invalid Marks Entry",
-            description: `${stu.studentName}: marks must be between 0 and ${scheme.totalMax}.`,
+            description: `${row.subject}: Marks must be between 0 and ${row.maxMarks}.`,
             variant: "destructive",
           });
           return;
         }
+        hasAnyMarkOrAbsent = true;
         entries.push({
-          admissionNo: stu.admissionNo,
+          subject: row.subject,
           examScore: scoreVal,
           internalScore: 0,
           score: scoreVal,
@@ -369,10 +392,11 @@ export default function ErpMarks() {
       }
     }
 
-    if (entries.length === 0) {
+    const hadExistingSaved = subjectEntries.some((s) => s.alreadyEntered);
+    if (!hasAnyMarkOrAbsent && !hadExistingSaved) {
       toast({
         title: "Nothing to Save",
-        description: "Enter marks or mark AB for at least one student.",
+        description: "Enter marks or mark AB for at least one subject.",
         variant: "destructive",
       });
       return;
@@ -380,23 +404,23 @@ export default function ErpMarks() {
 
     setIsSaving(true);
     try {
-      const res = await saveSubjectMarks({
+      const res = await saveStudentAllSubjectMarks({
         examName,
         grade,
         section,
-        subject,
+        admissionNo: selectedStudentAdm,
         entries,
       });
       toast({
-        title: "Subject Marks Saved",
-        description: `${subject} (${examName}) saved for ${res.savedCount} student(s).`,
+        title: "All Subject Marks Saved",
+        description: `${selectedStudentObj?.studentName || selectedStudentAdm} (${examName}): saved ${res.savedCount} subject(s).`,
       });
-      await loadMarksSheet();
+      await loadStudentMarks();
     } catch (err) {
       toast({
         title: "Save Failed",
         description:
-          err instanceof Error ? err.message : "Could not save subject marks.",
+          err instanceof Error ? err.message : "Could not save student marks.",
         variant: "destructive",
       });
     } finally {
@@ -404,18 +428,14 @@ export default function ErpMarks() {
     }
   };
 
+  // Strict exam matching: NEVER fall back to exams[0] when the chosen exam has no marks
   const activeExamCard: ErpProgressExamCard | undefined =
-    progressData?.exams.find((e) => e.examName === previewExam) ||
-    progressData?.exams[0];
+    progressData?.exams.find(
+      (e) => e.examName.toLowerCase() === examName.toLowerCase()
+    ) || undefined;
 
-  const schemeBannerText = getSchemeBannerText(
-    examName,
-    subject,
-    scheme.examMax,
-    scheme.internalMax,
-    scheme.totalMax,
-    scheme.hasInternals
-  );
+  const savedSubjectCount = subjectEntries.filter((s) => s.alreadyEntered).length;
+  const publishedSet = new Set(progressData?.availableExams || []);
 
   return (
     <ErpLayout user={user} title="LEAP Marks Entry" showBack>
@@ -431,7 +451,7 @@ export default function ErpMarks() {
           }`}
         >
           <FileSpreadsheet className="w-4 h-4" />
-          <span>Enter Subject Marks</span>
+          <span>Enter Student Marks</span>
         </button>
         <button
           type="button"
@@ -447,7 +467,7 @@ export default function ErpMarks() {
         </button>
       </div>
 
-      {/* Selector Card */}
+      {/* Selector Card (Exam, Class, Section, SELECT STUDENT) */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5 print:hidden">
         <div className="grid grid-cols-3 gap-2">
           <div>
@@ -456,10 +476,7 @@ export default function ErpMarks() {
             </label>
             <select
               value={examName}
-              onChange={(e) => {
-                setExamName(e.target.value);
-                setPreviewExam(e.target.value);
-              }}
+              onChange={(e) => setExamName(e.target.value)}
               className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
             >
               {EXAM_OPTIONS.map((ex) => (
@@ -475,7 +492,7 @@ export default function ErpMarks() {
             </label>
             <select
               value={grade}
-              onChange={(e) => handleGradeChange(e.target.value)}
+              onChange={(e) => setGrade(e.target.value)}
               className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
             >
               {CLASS_OPTIONS.map((cls) => (
@@ -491,7 +508,7 @@ export default function ErpMarks() {
             </label>
             <select
               value={section}
-              onChange={(e) => handleSectionChange(e.target.value)}
+              onChange={(e) => setSection(e.target.value)}
               className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
             >
               {SECTION_OPTIONS.map((sec) => (
@@ -503,62 +520,79 @@ export default function ErpMarks() {
           </div>
         </div>
 
-        {activeTab === "entry" && (
-          <>
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
-                Subject
-              </label>
-              <select
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
-              >
-                {subjectOptions.map((sub) => (
-                  <option key={sub} value={sub}>
-                    {sub}
-                  </option>
-                ))}
-              </select>
+        <div>
+          <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
+            Select Student ({grade} – Section {section})
+          </label>
+          {isLoadingStudents ? (
+            <div className="px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#244B3C]" />
+              <span>Loading students...</span>
             </div>
+          ) : classStudents.length === 0 ? (
+            <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500">
+              No active students in {grade} – Section {section}.
+            </div>
+          ) : (
+            <select
+              value={selectedStudentAdm}
+              onChange={(e) => setSelectedStudentAdm(e.target.value)}
+              className="w-full px-3 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
+            >
+              {classStudents.map((stu) => (
+                <option key={stu.admissionNo} value={stu.admissionNo}>
+                  #{stu.rollNo || "—"} • {stu.studentName} ({stu.admissionNo})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
 
-            {/* Scheme Info Banner */}
-            <div className="bg-[#FDF6EC] border border-amber-200 rounded-xl px-3 py-2 flex items-center gap-2 text-xs font-bold text-[#244B3C]">
-              <Info className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>{schemeBannerText}</span>
-            </div>
-          </>
+        {activeTab === "entry" && (
+          <div className="bg-[#FDF6EC] border border-amber-200 rounded-xl px-3 py-2 flex items-center gap-2 text-xs font-bold text-[#244B3C]">
+            <Info className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {examName.startsWith("FA")
+                ? `${examName}: Subjects /25${isIitEligible(grade, section) ? " • IIT /75" : ""}`
+                : `${examName}: Languages & Math/Soc/Comp (80+20=100) • Physics/Bio (40+10=50)${isIitEligible(grade, section) ? " • IIT /75" : ""}`}
+            </span>
+          </div>
         )}
       </div>
 
-      {activeTab === "entry" ? (
-        isLoading ? (
+      {errorMsg && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs text-rose-700 font-medium flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {!isLoadingStudents && classStudents.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+          <Users className="w-10 h-10 text-slate-300 mx-auto" />
+          <div>
+            <p className="text-sm font-bold text-slate-900">
+              No Active Students in {grade} – Section {section}
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              Add students in Student Directory first to enter exam marks.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLocation("/students")}
+            className="px-4 py-2 rounded-xl bg-[#244B3C] text-white text-xs font-bold"
+          >
+            Open Student Directory
+          </button>
+        </div>
+      ) : activeTab === "entry" ? (
+        isLoadingMarks || isLoadingStudents ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
             <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
-            <span className="text-xs font-medium">Loading marks sheet...</span>
-          </div>
-        ) : errorMsg ? (
-          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-700 font-medium">
-            {errorMsg}
-          </div>
-        ) : students.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">
-            <Users className="w-10 h-10 text-slate-300 mx-auto" />
-            <div>
-              <p className="text-sm font-bold text-slate-900">
-                No Active Students in {grade} – Section {section}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Add students in Student Directory first to enter exam marks.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setLocation("/students")}
-              className="px-4 py-2 rounded-xl bg-[#244B3C] text-white text-xs font-bold"
-            >
-              Open Student Directory
-            </button>
+            <span className="text-xs font-medium">
+              Loading all eligible subjects...
+            </span>
           </div>
         ) : (
           <>
@@ -566,38 +600,39 @@ export default function ErpMarks() {
             <div className="flex items-center justify-between px-1">
               <span
                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border ${
-                  alreadyEntered
+                  savedSubjectCount > 0
                     ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                     : "bg-[#FDF6EC] border-amber-200 text-amber-800"
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                {alreadyEntered
-                  ? `Saved by ${enteredByName || "Staff"}`
+                {savedSubjectCount > 0
+                  ? `${savedSubjectCount}/${subjectEntries.length} Subjects Saved`
                   : "New Entry"}
               </span>
               <span className="text-[11px] font-semibold text-slate-500">
-                {students.length} Student{students.length === 1 ? "" : "s"}
+                {subjectEntries.length} Eligible Subject
+                {subjectEntries.length === 1 ? "" : "s"}
               </span>
             </div>
 
-            {/* Marks Roster Cards */}
+            {/* All Eligible Subjects List for the Selected Student */}
             <div className="space-y-2.5 pb-24">
-              {students.map((stu) => {
-                const draft = draftScores[stu.admissionNo] || {
+              {subjectEntries.map((row) => {
+                const draft = draftScores[row.subject] || {
                   examStr: "",
                   internalStr: "",
                   absent: false,
                 };
 
-                const hasAnyInput = scheme.hasInternals
+                const hasAnyInput = row.hasInternals
                   ? draft.examStr.trim() !== "" || draft.internalStr.trim() !== ""
                   : draft.examStr.trim() !== "";
 
                 const examVal =
                   draft.examStr.trim() !== "" ? Number(draft.examStr) : 0;
                 const intVal =
-                  scheme.hasInternals && draft.internalStr.trim() !== ""
+                  row.hasInternals && draft.internalStr.trim() !== ""
                     ? Number(draft.internalStr)
                     : 0;
                 const totalScore =
@@ -609,8 +644,8 @@ export default function ErpMarks() {
                     : null;
 
                 const pct =
-                  totalScore !== null && scheme.totalMax > 0
-                    ? Math.round((totalScore / scheme.totalMax) * 1000) / 10
+                  totalScore !== null && row.maxMarks > 0
+                    ? Math.round((totalScore / row.maxMarks) * 1000) / 10
                     : null;
 
                 const liveGrade = draft.absent
@@ -621,43 +656,43 @@ export default function ErpMarks() {
 
                 return (
                   <div
-                    key={stu.admissionNo}
+                    key={row.subject}
                     className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded-md bg-[#F5F7DC] text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
-                            #{stu.rollNo || "—"}
-                          </span>
-                          <p className="font-bold text-sm text-slate-900 truncate">
-                            {stu.studentName}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-bold text-sm text-slate-900">
+                            {row.subject}
                           </p>
+                          {row.subject === "IIT" && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                              IIT Track
+                            </span>
+                          )}
                         </div>
-                        <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                          {stu.admissionNo}
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {getSubjectSchemeLabel(row)}
                         </p>
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {!scheme.hasInternals && (
+                        {!row.hasInternals && (
                           <input
                             type="number"
                             min={0}
-                            max={scheme.totalMax}
+                            max={row.maxMarks}
                             step="any"
                             disabled={draft.absent}
                             value={draft.absent ? "" : draft.examStr}
                             onChange={(e) =>
-                              updateField(
-                                stu.admissionNo,
+                              updateSubjectField(
+                                row.subject,
                                 "examStr",
                                 e.target.value
                               )
                             }
-                            placeholder={
-                              draft.absent ? "AB" : `/ ${scheme.totalMax}`
-                            }
+                            placeholder={draft.absent ? "AB" : `/ ${row.maxMarks}`}
                             className={`w-16 h-10 px-2 rounded-xl border text-center text-sm font-bold outline-none ${
                               draft.absent
                                 ? "bg-slate-100 border-slate-200 text-slate-400"
@@ -682,7 +717,7 @@ export default function ErpMarks() {
 
                         <button
                           type="button"
-                          onClick={() => toggleAbsent(stu.admissionNo)}
+                          onClick={() => toggleSubjectAbsent(row.subject)}
                           className={`h-10 px-2.5 rounded-xl border text-xs font-extrabold transition-colors ${
                             draft.absent
                               ? "bg-rose-600 border-rose-600 text-white"
@@ -694,27 +729,29 @@ export default function ErpMarks() {
                       </div>
                     </div>
 
-                    {scheme.hasInternals && (
+                    {row.hasInternals && (
                       <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 items-end">
                         <div>
                           <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
-                            Exam (/{scheme.examMax})
+                            Exam (/{row.examMax})
                           </label>
                           <input
                             type="number"
                             min={0}
-                            max={scheme.examMax}
+                            max={row.examMax}
                             step="any"
                             disabled={draft.absent}
                             value={draft.absent ? "" : draft.examStr}
                             onChange={(e) =>
-                              updateField(
-                                stu.admissionNo,
+                              updateSubjectField(
+                                row.subject,
                                 "examStr",
                                 e.target.value
                               )
                             }
-                            placeholder={draft.absent ? "AB" : `0-${scheme.examMax}`}
+                            placeholder={
+                              draft.absent ? "AB" : `0-${row.examMax}`
+                            }
                             className={`w-full h-10 px-2.5 rounded-xl border text-center text-sm font-bold outline-none ${
                               draft.absent
                                 ? "bg-slate-100 border-slate-200 text-slate-400"
@@ -724,24 +761,24 @@ export default function ErpMarks() {
                         </div>
                         <div>
                           <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
-                            Internals (/{scheme.internalMax})
+                            Internals (/{row.internalMax})
                           </label>
                           <input
                             type="number"
                             min={0}
-                            max={scheme.internalMax}
+                            max={row.internalMax}
                             step="any"
                             disabled={draft.absent}
                             value={draft.absent ? "" : draft.internalStr}
                             onChange={(e) =>
-                              updateField(
-                                stu.admissionNo,
+                              updateSubjectField(
+                                row.subject,
                                 "internalStr",
                                 e.target.value
                               )
                             }
                             placeholder={
-                              draft.absent ? "AB" : `0-${scheme.internalMax}`
+                              draft.absent ? "AB" : `0-${row.internalMax}`
                             }
                             className={`w-full h-10 px-2.5 rounded-xl border text-center text-sm font-bold outline-none ${
                               draft.absent
@@ -758,8 +795,8 @@ export default function ErpMarks() {
                             {draft.absent
                               ? "AB"
                               : totalScore !== null
-                                ? `${totalScore}/${scheme.totalMax}`
-                                : `—/${scheme.totalMax}`}
+                                ? `${totalScore}/${row.maxMarks}`
+                                : `—/${row.maxMarks}`}
                           </span>
                         </div>
                       </div>
@@ -769,25 +806,26 @@ export default function ErpMarks() {
               })}
             </div>
 
-            {/* Sticky Save Button */}
-            <div className="fixed bottom-16 left-0 right-0 px-4 pointer-events-none">
+            {/* Sticky Save All Subject Marks Button */}
+            <div className="fixed bottom-16 left-0 right-0 px-4 pointer-events-none z-20">
               <div className="max-w-3xl mx-auto pointer-events-auto">
                 <button
                   type="button"
                   disabled={isSaving}
-                  onClick={handleSaveMarks}
+                  onClick={handleSaveAllSubjects}
                   className="w-full py-3.5 rounded-2xl bg-[#244B3C] hover:opacity-95 text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 disabled:opacity-60"
                 >
                   {isSaving ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Saving Subject Marks...</span>
+                      <span>Saving All Subject Marks...</span>
                     </>
                   ) : (
                     <>
                       <Save className="w-4 h-4" />
                       <span>
-                        Save Subject Marks ({examName} • {subject})
+                        Save All Subject Marks ({examName} •{" "}
+                        {selectedStudentObj?.studentName || selectedStudentAdm})
                       </span>
                     </>
                   )}
@@ -797,77 +835,65 @@ export default function ErpMarks() {
           </>
         )
       ) : (
-        /* Tab 2: Student Progress Card Preview */
+        /* Tab 2: Student Progress Card Preview (Strict Exam Selection) */
         <div className="space-y-3 pb-6">
-          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5 print:hidden">
-            <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-              Select Student ({grade} – Section {section})
-            </label>
-            {students.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                No active students in {grade} – Section {section}.
-              </p>
-            ) : (
-              <select
-                value={selectedStudentAdm}
-                onChange={(e) => setSelectedStudentAdm(e.target.value)}
-                className="w-full px-3 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
-              >
-                {students.map((stu) => (
-                  <option key={stu.admissionNo} value={stu.admissionNo}>
-                    #{stu.rollNo || "—"} • {stu.studentName} ({stu.admissionNo})
-                  </option>
-                ))}
-              </select>
-            )}
+          {/* Exam Switcher Pills */}
+          <div className="flex flex-wrap gap-1.5 print:hidden">
+            {EXAM_OPTIONS.map((ex) => {
+              const isPublished = publishedSet.has(ex);
+              const isActive = examName === ex;
+              return (
+                <button
+                  key={ex}
+                  type="button"
+                  onClick={() => setExamName(ex)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors flex items-center gap-1.5 ${
+                    isActive
+                      ? "bg-[#244B3C] border-[#244B3C] text-white"
+                      : isPublished
+                        ? "bg-[#F0FDF4] border-emerald-300 text-emerald-800"
+                        : "bg-white border-slate-200 text-slate-600"
+                  }`}
+                >
+                  <span>{ex}</span>
+                  {isPublished && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isActive ? "bg-amber-300" : "bg-emerald-600"
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          {isLoadingPreview ? (
+          {isLoadingPreview || isLoadingStudents ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-10 flex items-center justify-center gap-2 text-slate-600">
               <Loader2 className="w-5 h-5 animate-spin text-[#244B3C]" />
               <span className="text-xs font-medium">
-                Building student progress card...
+                Loading {examName} Progress Card...
               </span>
             </div>
-          ) : !progressData || progressData.exams.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+          ) : !progressData || !activeExamCard ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2.5">
               <Award className="w-10 h-10 text-slate-300 mx-auto" />
               <p className="text-sm font-bold text-slate-900">
-                No Marks Entered Yet
+                No Marks Entered for {examName} Yet
               </p>
-              <p className="text-xs text-slate-500">
-                Enter subject marks in Tab 1 for this student to preview their Progress Card.
+              <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                {publishedSet.size > 0
+                  ? `Marks are available for: ${Array.from(publishedSet).join(", ")}. Enter marks for ${examName} in Tab 1 or tap another exam above.`
+                  : `Enter subject marks for ${examName} in Tab 1 to preview this student's Progress Card.`}
               </p>
             </div>
           ) : (
-            <>
-              {/* Published Exam Switcher Pills */}
-              <div className="flex flex-wrap gap-1.5 print:hidden">
-                {progressData.availableExams.map((ex) => (
-                  <button
-                    key={ex}
-                    type="button"
-                    onClick={() => setPreviewExam(ex)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
-                      activeExamCard?.examName === ex
-                        ? "bg-[#244B3C] border-[#244B3C] text-white"
-                        : "bg-white border-slate-200 text-slate-700"
-                    }`}
-                  >
-                    {ex}
-                  </button>
-                ))}
-              </div>
-
-              {activeExamCard && (
-                <ProgressCardView
-                  student={progressData.student}
-                  examCard={activeExamCard}
-                  compactHeaderActionOnly
-                  onExportMessage={(msg) => toast({ title: msg })}
-                />
-              )}
-            </>
+            <ProgressCardView
+              student={progressData.student}
+              examCard={activeExamCard}
+              compactHeaderActionOnly
+              onExportMessage={(msg) => toast({ title: msg })}
+            />
           )}
         </div>
       )}

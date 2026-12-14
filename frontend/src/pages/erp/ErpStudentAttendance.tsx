@@ -4,7 +4,6 @@ import {
   AlertCircle,
   Calendar,
   CheckCircle2,
-  Clock,
   Loader2,
   Sun,
   XCircle,
@@ -36,7 +35,6 @@ const EMPTY_STATS: AttendanceStats = {
   workingDays: 0,
   present: 0,
   absent: 0,
-  late: 0,
   holidays: 0,
   percentage: 0,
 };
@@ -109,7 +107,6 @@ export default function ErpStudentAttendance() {
   const wd = activeStats.workingDays;
   const presentWidth = wd > 0 ? Math.round((activeStats.present / wd) * 100) : 0;
   const absentWidth = wd > 0 ? Math.round((activeStats.absent / wd) * 100) : 0;
-  const lateWidth = wd > 0 ? Math.round((activeStats.late / wd) * 100) : 0;
 
   return (
     <ErpLayout user={user} title="View Attendance" showBack backTo="/">
@@ -234,14 +231,10 @@ export default function ErpStudentAttendance() {
                     {activeStats.absent}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-6">
-                  <span className="text-amber-600">Late Comers</span>
-                  <span className="font-bold text-amber-600">{activeStats.late}</span>
-                </div>
               </div>
             </div>
 
-            {/* Visual Horizontal Bar Comparison (Present / Absent / Late) */}
+            {/* Visual Horizontal Bar Comparison (Present / Absent) */}
             <div className="pt-3 border-t border-slate-100 space-y-2.5">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Attendance Breakdown (Holidays Excluded)
@@ -276,21 +269,6 @@ export default function ErpStudentAttendance() {
                   />
                 </div>
               </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-semibold">
-                  <span className="text-amber-600">Late Comers</span>
-                  <span className="text-slate-700">
-                    {activeStats.late} ({lateWidth}%)
-                  </span>
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-amber-500 transition-all"
-                    style={{ width: `${lateWidth}%` }}
-                  />
-                </div>
-              </div>
             </div>
           </>
         )}
@@ -316,7 +294,6 @@ export default function ErpStudentAttendance() {
             <div className="flex flex-col gap-2">
               {recentLogs.map((entry) => {
                 const isPresent = entry.status === "Present";
-                const isLate = entry.status === "Late";
                 const isHoliday = entry.status === "Holiday";
                 return (
                   <div
@@ -332,8 +309,6 @@ export default function ErpStudentAttendance() {
                         <Sun className="w-4 h-4 text-amber-500 shrink-0" />
                       ) : isPresent ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : isLate ? (
-                        <Clock className="w-4 h-4 text-amber-600 shrink-0" />
                       ) : (
                         <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
                       )}
@@ -355,9 +330,7 @@ export default function ErpStudentAttendance() {
                           ? "bg-sky-50 border-sky-200 text-sky-700"
                           : isPresent
                             ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                            : isLate
-                              ? "bg-amber-50 border-amber-200 text-amber-700"
-                              : "bg-rose-50 border-rose-200 text-rose-700"
+                            : "bg-rose-50 border-rose-200 text-rose-700"
                       }`}
                     >
                       {isHoliday ? "Holiday" : entry.status}

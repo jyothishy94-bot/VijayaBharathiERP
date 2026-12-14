@@ -261,7 +261,7 @@ export async function bulkImportErpStudents(
   return response.json();
 }
 
-export type AttendanceStatus = "Present" | "Absent" | "Late";
+export type AttendanceStatus = "Present" | "Absent";
 export type AttendanceDayType = "working" | "holiday";
 export type StudentAttendanceLogStatus = AttendanceStatus | "Holiday";
 
@@ -270,6 +270,8 @@ export interface ClassAttendanceStudent {
   rollNo: string;
   studentName: string;
   gender: string;
+  phone?: string;
+  guardianName?: string;
   status: AttendanceStatus;
 }
 
@@ -281,6 +283,7 @@ export interface ClassAttendanceResponse {
   holidayReason: string;
   isDefaultSunday: boolean;
   alreadyMarked: boolean;
+  lockedForTeacher?: boolean;
   markedByName: string;
   updatedAt: string;
   students: ClassAttendanceStudent[];
@@ -293,7 +296,6 @@ export interface ClassAttendanceSummaryStudent {
   workingDays: number;
   present: number;
   absent: number;
-  late: number;
   holidays: number;
   percentage: number;
 }
@@ -311,7 +313,6 @@ export interface AttendanceStats {
   workingDays: number;
   present: number;
   absent: number;
-  late: number;
   holidays: number;
   percentage: number;
 }
@@ -319,7 +320,7 @@ export interface AttendanceStats {
 export interface StudentAttendanceResponse {
   academicYear: AttendanceStats;
   month: AttendanceStats & { month: string };
-  todayStatus: "Holiday" | "Present" | "Absent" | "Late" | "Pending";
+  todayStatus: "Holiday" | "Present" | "Absent" | "Pending";
   todayHolidayReason: string;
   todayDate: string;
   recentLogs: Array<{
@@ -364,7 +365,7 @@ export async function saveClassAttendance(payload: {
   dayType: AttendanceDayType;
   holidayReason?: string;
   classesUpdated?: number;
-  summary?: { total: number; present: number; absent: number; late: number };
+  summary?: { total: number; present: number; absent: number };
 }> {
   const response = await fetch(getBackendUrl("/api/erp/attendance"), {
     method: "POST",
@@ -768,6 +769,176 @@ export async function fetchStudentProgressCard(
   );
   if (!response.ok) {
     throw new Error(await parseError(response, "Failed to load progress card."));
+  }
+  return response.json();
+}
+
+// --- Student-Wise All-Subjects Marks Entry ---
+
+export interface ErpStudentSubjectEntry {
+  subject: string;
+  examMax: number;
+  internalMax: number;
+  maxMarks: number;
+  hasInternals: boolean;
+  alreadyEntered: boolean;
+  examScore: number | null;
+  internalScore: number | null;
+  score: number | null;
+  absent: boolean;
+}
+
+export interface ErpStudentMarksResponse {
+  examName: string;
+  grade: string;
+  section: string;
+  student: {
+    admissionNo: string;
+    rollNo: string;
+    studentName: string;
+  };
+  subjects: ErpStudentSubjectEntry[];
+}
+
+export async function fetchStudentAllSubjectMarks(
+  examName: string,
+  grade: string,
+  section: string,
+  admissionNo: string
+): Promise<ErpStudentMarksResponse> {
+  const qs = new URLSearchParams({
+    examName,
+    grade,
+    section,
+    admissionNo,
+    _t: String(Date.now()),
+  });
+  const response = await fetch(
+    getBackendUrl(`/api/erp/exams/student-marks?${qs.toString()}`),
+    {
+      method: "GET",
+      headers: getErpAuthHeaders(),
+      cache: "no-store",
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load student marks."));
+  }
+  return response.json();
+}
+
+export async function saveStudentAllSubjectMarks(payload: {
+  examName: string;
+  grade: string;
+  section: string;
+  admissionNo: string;
+  entries: Array<{
+    subject: string;
+    examScore: number | null;
+    internalScore: number | null;
+    score: number | null;
+    absent: boolean;
+  }>;
+}): Promise<{ ok: boolean; savedCount: number; clearedCount?: number }> {
+  const response = await fetch(getBackendUrl("/api/erp/exams/student-marks"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to save student marks."));
+  }
+  return response.json();
+}
+
+// --- Principal-Only Teacher Login Management (erp_teachers) ---
+
+export interface ErpTeacher {
+  id: string;
+  username: string;
+  password: string;
+  name: string;
+  title: string;
+  assignedGrade: string;
+  assignedSection: string;
+  status: "Active" | "Inactive" | string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export async function fetchErpTeachers(): Promise<ErpTeacher[]> {
+  const response = await fetch(
+    getBackendUrl(`/api/erp/teachers?_t=${Date.now()}`),
+    {
+      method: "GET",
+      headers: getErpAuthHeaders(),
+      cache: "no-store",
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to load teacher accounts."));
+  }
+  const data = await response.json();
+  return (data.teachers || []) as ErpTeacher[];
+}
+
+export async function createErpTeacher(payload: {
+  username: string;
+  password: string;
+  name: string;
+  title?: string;
+  assignedGrade?: string;
+  assignedSection?: string;
+  status?: "Active" | "Inactive";
+}): Promise<ErpTeacher> {
+  const response = await fetch(getBackendUrl("/api/erp/teachers"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to create teacher login."));
+  }
+  const data = await response.json();
+  return data.teacher as ErpTeacher;
+}
+
+export async function updateErpTeacher(
+  username: string,
+  payload: {
+    password?: string;
+    name?: string;
+    title?: string;
+    assignedGrade?: string;
+    assignedSection?: string;
+    status?: "Active" | "Inactive";
+  }
+): Promise<ErpTeacher> {
+  const response = await fetch(
+    getBackendUrl(`/api/erp/teachers/${encodeURIComponent(username)}`),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to update teacher login."));
+  }
+  const data = await response.json();
+  return data.teacher as ErpTeacher;
+}
+
+export async function deleteErpTeacher(username: string): Promise<{ deleted: boolean }> {
+  const response = await fetch(
+    getBackendUrl(`/api/erp/teachers/${encodeURIComponent(username)}`),
+    {
+      method: "DELETE",
+      headers: getErpAuthHeaders(),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to delete teacher login."));
   }
   return response.json();
 }
