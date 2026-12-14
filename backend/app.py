@@ -1,14 +1,18 @@
 import os
 import io
 import re
+import csv
 import hmac
 import json
 import uuid
 import time
 import base64
 import hashlib
+import zipfile
 import datetime
 import threading
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 from flask import Flask, request, jsonify, send_file, make_response
 from flask_cors import CORS
 
@@ -2974,26 +2978,9 @@ def erp_student_detail_route(admission_no):
     return _no_store_json({"ok": True, "success": True, "student": saved, "storage": storage_mode})
 
 
-@app.route("/api/erp/students/bulk", methods=["POST"])
-def erp_students_bulk():
-    user = verify_erp_token()
-    if not user:
-        return jsonify({"error": "Unauthorized"}), 401
-
+def _process_bulk_student_rows(rows, user):
     role = user.get("role")
-    if role not in ("principal", "teacher"):
-        return jsonify({"error": "Forbidden"}), 403
-
-    _ensure_erp_seeded()
-    data = request.get_json(silent=True) or {}
-    rows = data.get("students")
-    if not isinstance(rows, list) or not rows:
-        return jsonify({"error": "Expected a non-empty 'students' list."}), 400
-
-    try:
-        existing_list = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
-    except RuntimeError as e:
-        return jsonify({"error": str(e)}), 500
+    existing_list = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
     by_adm = {str(s.get("admissionNo") or "").strip().upper(): s for s in existing_list if s.get("admissionNo")}
     working_list = list(existing_list)
 
@@ -3079,19 +3066,390 @@ def erp_students_bulk():
         to_persist[safe_adm_id] = record
 
     if to_persist:
-        try:
-            _batch_save_erp_docs("erp_students", ERP_STUDENTS_TMP_FILE, to_persist)
-        except RuntimeError as e:
-            return jsonify({"error": str(e)}), 500
+        _batch_save_erp_docs("erp_students", ERP_STUDENTS_TMP_FILE, to_persist)
 
-    return _no_store_json({
+    return {
         "success": True,
         "imported": imported,
         "updated": updated_count,
         "skipped": skipped,
         "errors": errors,
         "storage": "firestore" if _get_active_firestore_db() is not None else "tmp_fallback",
-    })
+    }
+
+
+IMPORT_HEADER_ALIASES = {
+    "admissionno": "admissionNo",
+    "admno": "admissionNo",
+    "admissionnumber": "admissionNo",
+    "admnno": "admissionNo",
+    "rollno": "rollNo",
+    "rollnumber": "rollNo",
+    "roll": "rollNo",
+    "studentname": "studentName",
+    "name": "studentName",
+    "fullname": "studentName",
+    "pupilname": "studentName",
+    "grade": "grade",
+    "class": "grade",
+    "classname": "grade",
+    "std": "grade",
+    "standard": "grade",
+    "section": "section",
+    "sec": "section",
+    "stream": "stream",
+    "track": "stream",
+    "gender": "gender",
+    "sex": "gender",
+    "birthdate": "birthDate",
+    "dob": "birthDate",
+    "dateofbirth": "birthDate",
+    "guardianname": "guardianName",
+    "guardian": "guardianName",
+    "parentname": "guardianName",
+    "parent": "guardianName",
+    "fathername": "guardianName",
+    "mothername": "guardianName",
+    "phone": "phone",
+    "mobile": "phone",
+    "mobileno": "phone",
+    "phonenumber": "phone",
+    "contact": "phone",
+    "contactno": "phone",
+    "email": "email",
+    "emailid": "email",
+    "address": "address",
+    "residence": "address",
+    "status": "status",
+}
+
+
+def _canonical_import_header(raw_header):
+    cleaned = re.sub(r"[^a-z0-9]", "", str(raw_header or "").strip().lower())
+    return IMPORT_HEADER_ALIASES.get(cleaned, str(raw_header or "").strip())
+
+
+def _clean_import_cell(raw_val, field_key):
+    val = str(raw_val or "").strip()
+    if not val:
+        return ""
+    if re.match(r"^\d+\.0+$", val):
+        val = val.split(".", 1)[0]
+    if field_key == "birthDate" and not _normalize_dob(val):
+        try:
+            serial = float(val)
+            if 1000 <= serial <= 90000:
+                base_date = datetime.date(1899, 12, 30)
+                converted = base_date + datetime.timedelta(days=int(serial))
+                return converted.strftime("%Y-%m-%d")
+        except (TypeError, ValueError):
+            pass
+    return val
+
+
+def _rows_from_matrix(matrix):
+    non_empty = [row for row in matrix if any(str(c or "").strip() for c in row)]
+    if len(non_empty) < 2:
+        return []
+    headers = [_canonical_import_header(h) for h in non_empty[0]]
+    parsed = []
+    for raw_row in non_empty[1:]:
+        item = {}
+        has_val = False
+        for idx, h in enumerate(headers):
+            if not h:
+                continue
+            cell_raw = raw_row[idx] if idx < len(raw_row) else ""
+            cleaned = _clean_import_cell(cell_raw, h)
+            if cleaned:
+                has_val = True
+            item[h] = cleaned
+        if has_val:
+            parsed.append(item)
+    return parsed
+
+
+def _parse_csv_bytes(raw_bytes):
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1")
+    sample = text[:4096]
+    delimiter = "\t" if ("\t" in sample and "," not in sample.splitlines()[0]) else ","
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    return _rows_from_matrix(list(reader))
+
+
+def _col_ref_to_index(cell_ref):
+    letters = "".join(ch for ch in str(cell_ref or "") if ch.isalpha()).upper()
+    if not letters:
+        return None
+    idx = 0
+    for ch in letters:
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _strip_xml_ns(tag):
+    return tag.split("}", 1)[1] if "}" in tag else tag
+
+
+def _parse_xlsx_bytes(raw_bytes):
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        names = set(zf.namelist())
+        shared_strings = []
+        if "xl/sharedStrings.xml" in names:
+            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in ss_root:
+                if _strip_xml_ns(si.tag) != "si":
+                    continue
+                parts = []
+                for elem in si.iter():
+                    if _strip_xml_ns(elem.tag) == "t" and elem.text:
+                        parts.append(elem.text)
+                shared_strings.append("".join(parts))
+
+        sheet_path = None
+        if "xl/worksheets/sheet1.xml" in names:
+            sheet_path = "xl/worksheets/sheet1.xml"
+        else:
+            candidates = sorted(
+                n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+            )
+            if candidates:
+                sheet_path = candidates[0]
+        if not sheet_path:
+            raise ValueError("No worksheet found in Excel file.")
+
+        ws_root = ET.fromstring(zf.read(sheet_path))
+        matrix = []
+        for elem in ws_root.iter():
+            if _strip_xml_ns(elem.tag) != "row":
+                continue
+            row_cells = {}
+            seq_col = 0
+            for c in elem:
+                if _strip_xml_ns(c.tag) != "c":
+                    continue
+                col_idx = _col_ref_to_index(c.attrib.get("r"))
+                if col_idx is None:
+                    col_idx = seq_col
+                seq_col = col_idx + 1
+
+                cell_type = c.attrib.get("t", "")
+                val_text = ""
+                if cell_type == "inlineStr":
+                    parts = [
+                        t.text for t in c.iter()
+                        if _strip_xml_ns(t.tag) == "t" and t.text
+                    ]
+                    val_text = "".join(parts)
+                else:
+                    v_el = next((ch for ch in c if _strip_xml_ns(ch.tag) == "v"), None)
+                    raw_v = (v_el.text or "") if v_el is not None else ""
+                    if cell_type == "s" and raw_v:
+                        try:
+                            s_idx = int(raw_v)
+                            val_text = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else ""
+                        except ValueError:
+                            val_text = raw_v
+                    else:
+                        val_text = raw_v
+                row_cells[col_idx] = val_text
+
+            if row_cells:
+                max_col = max(row_cells.keys())
+                matrix.append([row_cells.get(i, "") for i in range(max_col + 1)])
+
+    return _rows_from_matrix(matrix)
+
+
+def _xlsx_col_letter(idx):
+    out = ""
+    n = idx + 1
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out = chr(65 + rem) + out
+    return out
+
+
+def _build_sample_students_xlsx():
+    headers = [
+        "Admission No",
+        "Roll No",
+        "Student Name",
+        "Grade",
+        "Section",
+        "Stream",
+        "Gender",
+        "DOB",
+        "Guardian Name",
+        "Phone",
+        "Address",
+    ]
+    sample_row = [
+        "VBHS-2601",
+        "01",
+        "Aarav Sharma",
+        "Class 9",
+        "A",
+        "General",
+        "Male",
+        "2013-05-14",
+        "Rajesh Sharma",
+        "9876543210",
+        "Madanapalle",
+    ]
+    rows_xml = []
+    for r_idx, row_vals in enumerate([headers, sample_row], start=1):
+        cells_xml = []
+        for c_idx, val in enumerate(row_vals):
+            ref = f"{_xlsx_col_letter(c_idx)}{r_idx}"
+            cells_xml.append(
+                f'<c r="{ref}" t="inlineStr"><is><t>{xml_escape(str(val))}</t></is></c>'
+            )
+        rows_xml.append(f'<row r="{r_idx}">{"".join(cells_xml)}</row>')
+
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(rows_xml)}</sheetData>'
+        '</worksheet>'
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '</Types>'
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Students" sheetId="1" r:id="rId1"/></sheets>'
+        '</workbook>'
+    )
+    wb_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '</Relationships>'
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types_xml)
+        zf.writestr("_rels/.rels", rels_xml)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+    buf.seek(0)
+    return buf
+
+
+@app.route("/api/erp/students/sample-xlsx", methods=["GET"])
+def erp_students_sample_xlsx():
+    buf = _build_sample_students_xlsx()
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name="VBHS_Students_Sample.xlsx",
+    )
+
+
+@app.route("/api/erp/students/import-file", methods=["POST"])
+def erp_students_import_file():
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if user.get("role") not in ("principal", "teacher"):
+        return jsonify({"error": "Forbidden"}), 403
+
+    _ensure_erp_seeded()
+
+    filename = ""
+    raw_bytes = b""
+
+    if "file" in request.files and request.files["file"]:
+        uploaded = request.files["file"]
+        filename = str(uploaded.filename or "").strip()
+        raw_bytes = uploaded.read()
+    else:
+        data = request.get_json(silent=True) or {}
+        filename = str(data.get("fileName") or "").strip()
+        b64 = str(data.get("base64Data") or "").strip()
+        if b64.startswith("data:") and "," in b64:
+            b64 = b64.split(",", 1)[1]
+        if b64:
+            try:
+                raw_bytes = base64.b64decode(b64)
+            except Exception:
+                return jsonify({"error": "Invalid base64 file payload."}), 400
+
+    if not raw_bytes:
+        return jsonify({"error": "Please upload a non-empty .xlsx, .xls, or .csv file."}), 400
+
+    lower_name = filename.lower()
+    is_zip_xlsx = raw_bytes[:2] == b"PK"
+    is_ole_xls = raw_bytes[:4] == b"\xd0\xcf\x11\xe0"
+
+    if is_ole_xls:
+        return jsonify({
+            "error": "Legacy binary .xls files are not supported. Please save as .xlsx (Excel Workbook) or .csv and upload again."
+        }), 400
+
+    try:
+        if is_zip_xlsx or lower_name.endswith(".xlsx"):
+            rows = _parse_xlsx_bytes(raw_bytes)
+        else:
+            rows = _parse_csv_bytes(raw_bytes)
+    except zipfile.BadZipFile:
+        return jsonify({"error": "Could not read Excel workbook. Ensure it is a valid .xlsx or .csv file."}), 400
+    except Exception as e:
+        return jsonify({"error": f"Failed to parse uploaded file: {e}"}), 400
+
+    if not rows:
+        return jsonify({"error": "No student rows found in file. Verify column headers against the sample template."}), 400
+
+    try:
+        result = _process_bulk_student_rows(rows, user)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+    return _no_store_json(result)
+
+
+@app.route("/api/erp/students/bulk", methods=["POST"])
+def erp_students_bulk():
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    role = user.get("role")
+    if role not in ("principal", "teacher"):
+        return jsonify({"error": "Forbidden"}), 403
+
+    _ensure_erp_seeded()
+    data = request.get_json(silent=True) or {}
+    rows = data.get("students")
+    if not isinstance(rows, list) or not rows:
+        return jsonify({"error": "Expected a non-empty 'students' list."}), 400
+
+    try:
+        result = _process_bulk_student_rows(rows, user)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+
+    return _no_store_json(result)
 
 
 @app.route("/api/erp/students/sync-admissions", methods=["POST"])

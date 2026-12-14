@@ -842,5 +842,63 @@ class TestBackend(unittest.TestCase):
             elif os.path.exists(memories_file):
                 os.remove(memories_file)
 
+    def test_excel_and_csv_student_import(self):
+        import base64
+        import app as app_module
+
+        orig_pw = app_module.ADMIN_PASSWORD
+        orig_seeded = app_module._erp_seeded_done
+        app_module.ADMIN_PASSWORD = "Admin@VBHS2026"
+        app_module._erp_seeded_done = False
+        try:
+            login_res = self.app.post(
+                "/api/erp/login",
+                data=json.dumps({
+                    "loginType": "staff",
+                    "username": "principal",
+                    "password": "Admin@VBHS2026",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(login_res.status_code, 200)
+            principal_token = json.loads(login_res.data)["token"]
+
+            # 1. Sample XLSX generation & re-import round-trip
+            xlsx_res = self.app.get("/api/erp/students/sample-xlsx")
+            self.assertEqual(xlsx_res.status_code, 200)
+            self.assertTrue(xlsx_res.data[:2] == b"PK")
+
+            import_xlsx = self.app.post(
+                "/api/erp/students/import-file",
+                data=json.dumps({
+                    "fileName": "VBHS_Students_Sample.xlsx",
+                    "base64Data": base64.b64encode(xlsx_res.data).decode("ascii"),
+                }),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(import_xlsx.status_code, 200)
+            self.assertEqual(json.loads(import_xlsx.data)["imported"], 1)
+
+            # 2. CSV import with flexible header aliases
+            csv_content = (
+                "Admission No,Name,Class,Sec,DOB,Mobile,Parent Name,Stream,Gender,Roll No,Address\n"
+                "VBHS-7701,Meera Nair,8,D,2014-08-20,9988776655,Suresh Nair,IIT,Female,05,Madanapalle\n"
+            )
+            import_csv = self.app.post(
+                "/api/erp/students/import-file",
+                data=json.dumps({
+                    "fileName": "students.csv",
+                    "base64Data": base64.b64encode(csv_content.encode("utf-8")).decode("ascii"),
+                }),
+                headers={"X-ERP-Token": principal_token},
+                content_type="application/json",
+            )
+            self.assertEqual(import_csv.status_code, 200)
+            self.assertEqual(json.loads(import_csv.data)["imported"], 1)
+        finally:
+            app_module.ADMIN_PASSWORD = orig_pw
+            app_module._erp_seeded_done = orig_seeded
+
 if __name__ == "__main__":
     unittest.main()

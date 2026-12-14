@@ -26,17 +26,34 @@ import {
   createErpStudent,
   deleteErpStudent,
   fetchErpStudents,
+  fetchSampleStudentsXlsxBase64,
   getStoredErpToken,
   getStoredErpUser,
+  importErpStudentsFile,
   updateErpStudent,
 } from "@/lib/erpApi";
+import { saveFileToDevice, textToBase64 } from "@/lib/nativeDownload";
 import { VALID_CLASSES } from "@/lib/firebase";
 
 const SECTIONS = ["A", "B", "C", "D"] as const;
 
+const REQUIRED_COLUMNS_LIST = [
+  "Admission No",
+  "Roll No",
+  "Student Name",
+  "Grade",
+  "Section",
+  "Stream",
+  "Gender",
+  "DOB",
+  "Guardian Name",
+  "Phone",
+  "Address",
+] as const;
+
 const SAMPLE_CSV = [
-  "studentName,birthDate,grade,section,stream,guardianName,phone,gender,rollNo",
-  "Student Full Name,2014-05-14,Class 9,A,General,Guardian Name,9876543210,Male,01",
+  "Admission No,Roll No,Student Name,Grade,Section,Stream,Gender,DOB,Guardian Name,Phone,Address",
+  "VBHS-2601,01,Aarav Sharma,Class 9,A,General,Male,2013-05-14,Rajesh Sharma,9876543210,Madanapalle",
 ].join("\n");
 
 function splitCsvRow(line: string): string[] {
@@ -152,11 +169,13 @@ export default function ErpStudents() {
   const [savingStudent, setSavingStudent] = useState(false);
   const [modalError, setModalError] = useState("");
 
-  // CSV Import modal state
+  // Excel / CSV Import modal state
   const [showCsvModal, setShowCsvModal] = useState<boolean>(false);
+  const [selectedImportFile, setSelectedImportFile] = useState<File | null>(null);
   const [csvRows, setCsvRows] = useState<Array<Record<string, string>>>([]);
   const [csvFileName, setCsvFileName] = useState("");
   const [importingCsv, setImportingCsv] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState<"csv" | "xlsx" | null>(null);
   const [csvResult, setCsvResult] = useState<BulkImportResult | null>(null);
   const [csvError, setCsvError] = useState("");
 
@@ -322,16 +341,58 @@ export default function ErpStudents() {
     }
   };
 
-  const handleDownloadSampleCsv = () => {
-    const blob = new Blob([SAMPLE_CSV], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "vijayabharathi_erp_students_template.csv";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  const handleDownloadSampleCsv = async () => {
+    setDownloadingTemplate("csv");
+    try {
+      const res = await saveFileToDevice({
+        base64Data: textToBase64(SAMPLE_CSV),
+        fileName: "VBHS_Students_Sample.csv",
+        mimeType: "text/csv",
+      });
+      toast({
+        title: "Sample CSV Ready",
+        description:
+          res.method === "android"
+            ? "Saved VBHS_Students_Sample.csv to Downloads."
+            : "Downloaded VBHS_Students_Sample.csv.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Download Failed",
+        description: err?.message || "Could not download Sample CSV.",
+        variant: "destructive",
+      });
+    } finally {
+      setDownloadingTemplate(null);
+    }
+  };
+
+  const handleDownloadSampleExcel = async () => {
+    setDownloadingTemplate("xlsx");
+    try {
+      const base64Data = await fetchSampleStudentsXlsxBase64();
+      const res = await saveFileToDevice({
+        base64Data,
+        fileName: "VBHS_Students_Sample.xlsx",
+        mimeType:
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      toast({
+        title: "Sample Excel Ready",
+        description:
+          res.method === "android"
+            ? "Saved VBHS_Students_Sample.xlsx to Downloads."
+            : "Downloaded VBHS_Students_Sample.xlsx.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Download Failed",
+        description: err?.message || "Could not download Sample Excel.",
+        variant: "destructive",
+      });
+    } finally {
+      setDownloadingTemplate(null);
+    }
   };
 
   const handleCsvFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -339,7 +400,15 @@ export default function ErpStudents() {
     setCsvResult(null);
     const file = e.target.files?.[0];
     if (!file) return;
+    setSelectedImportFile(file);
     setCsvFileName(file.name);
+
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
+      setCsvRows([]);
+      return;
+    }
+
     const text = await file.text();
     const parsed = parseCsvStudents(text);
     if (parsed.length === 0) {
@@ -351,21 +420,23 @@ export default function ErpStudents() {
   };
 
   const handleCommitCsv = async () => {
-    if (csvRows.length === 0) return;
+    if (!selectedImportFile && csvRows.length === 0) return;
     setImportingCsv(true);
     setCsvError("");
     try {
-      const result = await bulkImportErpStudents(csvRows);
+      const result = selectedImportFile
+        ? await importErpStudentsFile(selectedImportFile)
+        : await bulkImportErpStudents(csvRows);
       setCsvResult(result);
       await loadStudents();
       if (result.imported + result.updated > 0) {
         toast({
-          title: "Student profile saved to Firebase",
+          title: "Students Imported to Firebase",
           description: `Imported ${result.imported}, updated ${result.updated} student record(s).`,
         });
       }
     } catch (err: any) {
-      setCsvError(err.message || "Bulk CSV import failed.");
+      setCsvError(err.message || "Excel / CSV import failed.");
     } finally {
       setImportingCsv(false);
     }
@@ -399,6 +470,7 @@ export default function ErpStudents() {
               variant="outline"
               size="sm"
               onClick={() => {
+                setSelectedImportFile(null);
                 setCsvRows([]);
                 setCsvFileName("");
                 setCsvResult(null);
@@ -408,7 +480,7 @@ export default function ErpStudents() {
               className="border-slate-200 bg-white text-slate-800 font-semibold rounded-xl"
             >
               <Upload className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
-              CSV Import
+              Import Excel / CSV
             </Button>
 
             <Button
@@ -510,7 +582,7 @@ export default function ErpStudents() {
             <Users className="w-10 h-10 mb-2 text-slate-300" />
             <p className="text-sm font-semibold text-slate-700">No Students Enrolled Yet</p>
             <p className="text-xs text-slate-500 mt-1 max-w-xs">
-              Tap &quot;+ Add Student&quot; or &quot;CSV Import&quot; to add real student records.
+              Tap &quot;+ Add Student&quot; or &quot;Import Excel / CSV&quot; to add real student records.
             </p>
           </div>
         ) : (
@@ -798,12 +870,12 @@ export default function ErpStudents() {
         </div>
       )}
 
-      {/* CSV Import Modal */}
+      {/* Import Excel / CSV Modal */}
       {showCsvModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
-              <h3 className="font-serif text-base font-bold text-slate-900">Bulk CSV Import</h3>
+              <h3 className="font-serif text-base font-bold text-slate-900">Import Excel / CSV</h3>
               <button
                 type="button"
                 onClick={() => setShowCsvModal(false)}
@@ -814,16 +886,49 @@ export default function ErpStudents() {
             </div>
 
             <div className="overflow-y-auto p-5 space-y-3.5">
-              <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <span className="text-xs font-medium text-slate-700">Download CSV Template</span>
+              {/* Inline Required Columns Reference Card */}
+              <div className="bg-[#FDF6EC] border border-amber-200 rounded-xl p-3 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#244B3C]">
+                  Required Columns Reference
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {REQUIRED_COLUMNS_LIST.map((col) => (
+                    <span
+                      key={col}
+                      className="px-2 py-0.5 rounded-md bg-white border border-amber-200 text-[10px] font-semibold text-slate-800"
+                    >
+                      {col}
+                    </span>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-600 leading-relaxed">
+                  <strong>Student Name</strong> and <strong>Grade</strong> are required (e.g. Class 9). Blank Admission No / Roll No are auto-generated; blank DOB defaults to 2013-01-01.
+                </p>
+              </div>
+
+              {/* Sample Template Downloads */}
+              <div className="grid grid-cols-2 gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
+                  disabled={downloadingTemplate !== null}
                   onClick={handleDownloadSampleCsv}
-                  className="border-slate-200 bg-white text-[#244B3C] font-semibold rounded-lg"
+                  className="border-slate-200 bg-white text-[#244B3C] font-semibold rounded-xl text-xs h-9"
                 >
-                  <Download className="w-3.5 h-3.5 mr-1" /> Sample CSV
+                  <Download className="w-3.5 h-3.5 mr-1.5" />
+                  {downloadingTemplate === "csv" ? "Saving..." : "Download Sample CSV"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={downloadingTemplate !== null}
+                  onClick={handleDownloadSampleExcel}
+                  className="border-amber-300 bg-[#FDF6EC] text-[#244B3C] font-semibold rounded-xl text-xs h-9"
+                >
+                  <Download className="w-3.5 h-3.5 mr-1.5" />
+                  {downloadingTemplate === "xlsx" ? "Saving..." : "Download Sample Excel"}
                 </Button>
               </div>
 
@@ -831,17 +936,21 @@ export default function ErpStudents() {
                 <input
                   id="erpCsvInput"
                   type="file"
-                  accept=".csv,text/csv"
+                  accept=".csv,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                   onChange={handleCsvFileChange}
                   className="hidden"
                 />
                 <label htmlFor="erpCsvInput" className="cursor-pointer flex flex-col items-center gap-1.5">
                   <Upload className="w-6 h-6 text-[#244B3C]" />
                   <span className="text-xs font-semibold text-slate-800">
-                    {csvFileName || "Tap to select a .csv file"}
+                    {csvFileName || "Tap to select an Excel (.xlsx) or CSV (.csv) file"}
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    {csvRows.length > 0 ? `${csvRows.length} rows ready` : "UTF-8 CSV"}
+                    {csvRows.length > 0
+                      ? `${csvRows.length} CSV rows ready`
+                      : selectedImportFile
+                        ? "Excel workbook ready to import"
+                        : "Supports .xlsx, .xls, and UTF-8 .csv"}
                   </span>
                 </label>
               </div>
@@ -907,11 +1016,15 @@ export default function ErpStudents() {
               </Button>
               <Button
                 type="button"
-                disabled={csvRows.length === 0 || importingCsv}
+                disabled={(!selectedImportFile && csvRows.length === 0) || importingCsv}
                 onClick={handleCommitCsv}
                 className="bg-[#244B3C] text-white rounded-xl font-semibold"
               >
-                {importingCsv ? "Importing..." : `Upload ${csvRows.length}`}
+                {importingCsv
+                  ? "Importing..."
+                  : csvRows.length > 0
+                    ? `Import ${csvRows.length} Student(s)`
+                    : "Import File"}
               </Button>
             </div>
           </div>

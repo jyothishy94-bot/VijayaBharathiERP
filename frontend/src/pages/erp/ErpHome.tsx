@@ -76,14 +76,7 @@ export default function ErpHome() {
       ? `*** ${notices[0].title}: ${notices[0].content || notices[0].description || ""} ***`
       : "*** Welcome to Vijaya Bharathi ERP ***";
 
-  const departmentTiles = [
-    {
-      label: "Students",
-      path: "/students",
-      bg: "bg-[#FFF5EB]",
-      iconBg: "bg-[#EA580C]",
-      icon: Users,
-    },
+  const teacherTiles = [
     {
       label: "Attendance",
       path: "/attendance",
@@ -112,24 +105,31 @@ export default function ErpHome() {
       iconBg: "bg-[#0284C7]",
       icon: Bell,
     },
-    ...(user.role === "principal"
-      ? [
-          {
-            label: "Teacher Logins",
-            path: "/teachers",
-            bg: "bg-[#FEF3C7]",
-            iconBg: "bg-[#D97706]",
-            icon: UserCog,
-          },
-          {
-            label: "Website Settings",
-            path: "/website-settings",
-            bg: "bg-[#E6EBD8]",
-            iconBg: "bg-[#244B3C]",
-            icon: Globe,
-          },
-        ]
-      : []),
+  ];
+
+  const principalTiles = [
+    {
+      label: "Students",
+      path: "/students",
+      bg: "bg-[#FFF5EB]",
+      iconBg: "bg-[#EA580C]",
+      icon: Users,
+    },
+    ...teacherTiles,
+    {
+      label: "Teacher Logins",
+      path: "/teachers",
+      bg: "bg-[#FEF3C7]",
+      iconBg: "bg-[#D97706]",
+      icon: UserCog,
+    },
+    {
+      label: "Website Settings",
+      path: "/website-settings",
+      bg: "bg-[#E6EBD8]",
+      iconBg: "bg-[#244B3C]",
+      icon: Globe,
+    },
   ];
 
   const studentItems = [
@@ -176,6 +176,57 @@ export default function ErpHome() {
       : user.assignedGrade
         ? `${user.assignedGrade} - Section ${user.assignedSection}`
         : user.title || "Vijaya Bharathi EM High School";
+
+  if (user.role === "teacher") {
+    const classBadge = user.assignedGrade
+      ? `${user.assignedGrade}${user.assignedSection ? ` • Sec ${user.assignedSection}` : ""}`
+      : "";
+
+    return (
+      <ErpLayout user={user} noticeCount={notices.length}>
+        {/* Minimal Teacher Greeting Header */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Welcome
+            </p>
+            <h2 className="font-serif font-bold text-lg text-slate-900 truncate">
+              {user.name}
+            </h2>
+          </div>
+          {classBadge && (
+            <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#244B3C] text-white shrink-0">
+              {classBadge}
+            </span>
+          )}
+        </div>
+
+        {/* 4 Clean Teacher Action Cards */}
+        <div className="grid grid-cols-2 gap-3.5">
+          {teacherTiles.map((tile) => {
+            const Icon = tile.icon;
+            return (
+              <button
+                key={tile.path}
+                type="button"
+                onClick={() => setLocation(tile.path)}
+                className={`${tile.bg} rounded-2xl p-4 h-36 border border-black/5 shadow-sm flex flex-col justify-between active:scale-[0.98] transition-transform text-left`}
+              >
+                <div
+                  className={`w-11 h-11 rounded-full ${tile.iconBg} text-white flex items-center justify-center shadow-sm`}
+                >
+                  <Icon className="w-5 h-5" />
+                </div>
+                <span className="self-end text-right font-bold text-sm text-slate-900 leading-tight">
+                  {tile.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </ErpLayout>
+    );
+  }
 
   return (
     <ErpLayout user={user} noticeCount={notices.length}>
@@ -239,10 +290,10 @@ export default function ErpHome() {
           })}
         </div>
       ) : (
-        /* Department Home Grid: 2-column pastel cards with circular icon badges & bottom-right labels */
+        /* Principal Home Grid: 2-column pastel cards with circular icon badges & bottom-right labels */
         <>
           <div className="grid grid-cols-2 gap-3.5">
-            {departmentTiles.map((tile) => {
+            {principalTiles.map((tile) => {
               const Icon = tile.icon;
               return (
                 <button

@@ -1,9 +1,9 @@
-import { Capacitor } from "@capacitor/core";
 import type {
   ErpFeePayment,
   ErpProgressExamCard,
   ErpStudentProgressResponse,
 } from "./erpApi";
+import { bytesToBase64, saveFileToDevice } from "./nativeDownload";
 
 export interface PdfReceiptStudentInfo {
   admissionNo: string;
@@ -254,14 +254,6 @@ class PdfCanvas {
   }
 }
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
 function sanitizeFilename(raw: string, fallback: string): string {
   const cleaned = raw
     .replace(/[^A-Za-z0-9_.-]+/g, "_")
@@ -270,132 +262,20 @@ function sanitizeFilename(raw: string, fallback: string): string {
   return `${base}.pdf`;
 }
 
-function triggerPdfDataUriDownload(filename: string, base64: string): boolean {
-  try {
-    const link = document.createElement("a");
-    link.href = `data:application/pdf;base64,${base64}`;
-    link.download = filename;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function triggerPdfBlobDownload(filename: string, bytes: Uint8Array): boolean {
-  try {
-    const blob = new Blob([bytes as unknown as BlobPart], {
-      type: "application/pdf",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function getCapacitorPlugins(): Record<string, any> | undefined {
-  const capAny = Capacitor as unknown as { Plugins?: Record<string, any> };
-  if (capAny?.Plugins) return capAny.Plugins;
-  if (typeof window !== "undefined") {
-    const winCap = (window as unknown as { Capacitor?: { Plugins?: Record<string, any> } })
-      .Capacitor;
-    return winCap?.Plugins;
-  }
-  return undefined;
-}
-
 async function deliverPdfBytes(
   bytes: Uint8Array,
   rawFilename: string,
-  title: string
+  _title: string
 ): Promise<PdfDownloadResult> {
   const filename = sanitizeFilename(rawFilename, "VBHS_Document");
-  const base64 = uint8ToBase64(bytes);
+  const base64 = bytesToBase64(bytes);
 
-  const isNativeOrMobile =
-    Capacitor.isNativePlatform() ||
-    (typeof navigator !== "undefined" &&
-      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+  await saveFileToDevice({
+    base64Data: base64,
+    fileName: filename,
+    mimeType: "application/pdf",
+  });
 
-  if (Capacitor.isNativePlatform()) {
-    const plugins = getCapacitorPlugins();
-    const filesystem = plugins?.Filesystem;
-    const share = plugins?.Share;
-    if (
-      filesystem &&
-      typeof filesystem.writeFile === "function" &&
-      share &&
-      typeof share.share === "function"
-    ) {
-      try {
-        const writeRes = await filesystem.writeFile({
-          path: filename,
-          data: base64,
-          directory: "CACHE",
-        });
-        const fileUri = writeRes?.uri;
-        if (fileUri) {
-          await share.share({
-            title,
-            url: fileUri,
-            dialogTitle: title,
-          });
-          triggerPdfDataUriDownload(filename, base64);
-          return { method: "share", filename };
-        }
-      } catch (err) {
-        if (err instanceof Error && /cancel/i.test(err.message)) {
-          return { method: "cancelled", filename };
-        }
-      }
-    }
-  }
-
-  if (
-    isNativeOrMobile &&
-    typeof navigator !== "undefined" &&
-    typeof navigator.share === "function" &&
-    typeof File !== "undefined"
-  ) {
-    try {
-      const pdfFile = new File([bytes as unknown as BlobPart], filename, {
-        type: "application/pdf",
-      });
-      if (
-        typeof navigator.canShare === "function" &&
-        navigator.canShare({ files: [pdfFile] })
-      ) {
-        await navigator.share({
-          title,
-          files: [pdfFile],
-        });
-        triggerPdfDataUriDownload(filename, base64);
-        return { method: "share", filename };
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        return { method: "cancelled", filename };
-      }
-    }
-  }
-
-  // Trigger real .pdf download via data:application/pdf;base64,... (and Blob fallback on desktop)
-  const dataOk = triggerPdfDataUriDownload(filename, base64);
-  if (!dataOk && !Capacitor.isNativePlatform()) {
-    triggerPdfBlobDownload(filename, bytes);
-  }
   return { method: "download", filename };
 }
 

@@ -1,4 +1,5 @@
 import { getBackendUrl } from "./firebase";
+import { bytesToBase64 } from "./nativeDownload";
 
 export type ErpRole = "principal" | "teacher" | "parent";
 
@@ -259,6 +260,40 @@ export async function bulkImportErpStudents(
     throw new Error(await parseError(response, "Bulk CSV import failed."));
   }
   return response.json();
+}
+
+export async function importErpStudentsFile(file: File): Promise<BulkImportResult> {
+  const buffer = await file.arrayBuffer();
+  const base64Data = bytesToBase64(new Uint8Array(buffer));
+  const response = await fetch(getBackendUrl("/api/erp/students/import-file"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify({
+      fileName: file.name,
+      base64Data,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Excel / CSV import failed."));
+  }
+  return response.json();
+}
+
+export async function fetchSampleStudentsXlsxBase64(): Promise<string> {
+  const response = await fetch(
+    getBackendUrl(`/api/erp/students/sample-xlsx?_t=${Date.now()}`),
+    {
+      method: "GET",
+      headers: getErpAuthHeaders(),
+      cache: "no-store",
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseError(response, "Failed to generate sample Excel template."));
+  }
+  const buffer = await response.arrayBuffer();
+  return bytesToBase64(new Uint8Array(buffer));
 }
 
 export type AttendanceStatus = "Present" | "Absent";

@@ -818,15 +818,12 @@ export default function ErpMarks() {
                   {isSaving ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Saving All Subject Marks...</span>
+                      <span>Saving...</span>
                     </>
                   ) : (
                     <>
                       <Save className="w-4 h-4" />
-                      <span>
-                        Save All Subject Marks ({examName} •{" "}
-                        {selectedStudentObj?.studentName || selectedStudentAdm})
-                      </span>
+                      <span>Save</span>
                     </>
                   )}
                 </button>
