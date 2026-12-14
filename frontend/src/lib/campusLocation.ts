@@ -1,10 +1,10 @@
 export const CAMPUS_LOCATION = {
   name: "Vijaya Bharathi English Medium High School",
   address: "Society Colony, Madanapalle, Andhra Pradesh",
-  decimalCoords: "13.5503° N, 78.5029° E",
-  dmsCoords: `13°33'01"N 78°30'10"E`,
+  decimalCoords: "13.559040° N, 78.494660° E",
+  dmsCoords: `13°33'32.5"N 78°29'40.8"E`,
   directionsUrl:
-    "https://www.google.com/maps/search/?api=1&query=13.5503,78.5029",
+    "https://www.google.com/maps/search/?api=1&query=13.559040,78.494660",
   embedUrl:
-    "https://maps.google.com/maps?q=13.5503,78.5029&z=17&output=embed",
+    "https://maps.google.com/maps?q=13.559040,78.494660&z=17&output=embed",
 } as const;

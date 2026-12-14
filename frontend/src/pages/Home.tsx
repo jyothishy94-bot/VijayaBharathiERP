@@ -278,57 +278,6 @@ export default function Home() {
               </div>
             </section>
 
-            {/* Campus Location & Interactive Map */}
-            <section className="bg-white rounded-2xl p-6 border border-slate-150 shadow-sm flex flex-col gap-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <div className="p-2 bg-blue-50 text-[#0d47a1] rounded-lg shrink-0">
-                    <MapPin className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold font-serif text-[#0d47a1]">
-                      Campus Location &amp; Directions
-                    </h3>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {CAMPUS_LOCATION.name} &bull; {CAMPUS_LOCATION.address}
-                    </p>
-                  </div>
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-700 self-start sm:self-center">
-                  {CAMPUS_LOCATION.dmsCoords} &bull; {CAMPUS_LOCATION.decimalCoords}
-                </span>
-              </div>
-
-              <div className="rounded-xl overflow-hidden border border-slate-200">
-                <iframe
-                  src={CAMPUS_LOCATION.embedUrl}
-                  width="100%"
-                  height="280"
-                  style={{ border: 0 }}
-                  allowFullScreen
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                  title={`${CAMPUS_LOCATION.name} - ${CAMPUS_LOCATION.address}`}
-                />
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
-                <p className="text-xs text-slate-500">
-                  {CAMPUS_LOCATION.address}
-                </p>
-                <a
-                  href={CAMPUS_LOCATION.directionsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#0d47a1] hover:bg-[#0a3d8c] text-white text-xs font-bold shadow-sm transition-colors shrink-0"
-                >
-                  <Navigation className="w-3.5 h-3.5 text-[#ffb300]" />
-                  <span>Get Directions</span>
-                  <ExternalLink className="w-3.5 h-3.5 opacity-80" />
-                </a>
-              </div>
-            </section>
-
           </main>
 
           {/* PERSISTENT SIDEBAR ECOSYSTEM (35% Width) */}
@@ -524,6 +473,57 @@ export default function Home() {
           </aside>
 
         </div>
+
+        {/* Campus Location & Interactive Map */}
+        <section className="mt-6 bg-white rounded-2xl p-6 border border-slate-150 shadow-sm flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="p-2 bg-blue-50 text-[#0d47a1] rounded-lg shrink-0">
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold font-serif text-[#0d47a1]">
+                  Campus Location &amp; Directions
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {CAMPUS_LOCATION.name} &bull; {CAMPUS_LOCATION.address}
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-700 self-start sm:self-center">
+              {CAMPUS_LOCATION.dmsCoords} &bull; {CAMPUS_LOCATION.decimalCoords}
+            </span>
+          </div>
+
+          <div className="rounded-xl overflow-hidden border border-slate-200">
+            <iframe
+              src={CAMPUS_LOCATION.embedUrl}
+              width="100%"
+              height="300"
+              style={{ border: 0 }}
+              allowFullScreen
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              title={`${CAMPUS_LOCATION.name} - ${CAMPUS_LOCATION.address}`}
+            />
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+            <p className="text-xs text-slate-500">
+              {CAMPUS_LOCATION.address}
+            </p>
+            <a
+              href={CAMPUS_LOCATION.directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#0d47a1] hover:bg-[#0a3d8c] text-white text-xs font-bold shadow-sm transition-colors shrink-0"
+            >
+              <Navigation className="w-3.5 h-3.5 text-[#ffb300]" />
+              <span>Get Directions</span>
+              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+            </a>
+          </div>
+        </section>
       </div>
     </div>
   );
