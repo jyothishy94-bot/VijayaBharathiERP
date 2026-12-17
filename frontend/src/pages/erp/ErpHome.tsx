@@ -327,9 +327,9 @@ export default function ErpHome() {
             </div>
             <div>
               <p className="text-lg font-bold text-amber-600">
-                {summary.streamCounts?.IIT_FOUNDATION ?? 0}
+                {summary.iitStudents ?? summary.streamCounts?.IIT ?? summary.streamCounts?.IIT_FOUNDATION ?? 0}
               </p>
-              <p className="text-[10px] font-semibold text-slate-500 uppercase">IIT Track</p>
+              <p className="text-[10px] font-semibold text-slate-500 uppercase">IIT</p>
             </div>
           </div>
         </>

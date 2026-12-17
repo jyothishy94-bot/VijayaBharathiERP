@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Download, Printer, X, CheckCircle2, Loader2, Pencil, Trash2 } from "lucide-react";
 import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
-import { ErpFeePayment } from "@/lib/erpApi";
+import { ErpFeePayment, isIitEligible } from "@/lib/erpApi";
 import { downloadFeeReceiptPdf } from "@/lib/pdfGenerator";
 import { useToast } from "@/hooks/use-toast";
 
@@ -12,6 +12,7 @@ export interface ReceiptStudentInfo {
   section: string;
   rollNo?: string;
   guardianName?: string;
+  isIit?: boolean;
 }
 
 interface FeeReceiptModalProps {
@@ -19,10 +20,17 @@ interface FeeReceiptModalProps {
   onClose: () => void;
   payment: ErpFeePayment | null;
   student: ReceiptStudentInfo | null;
+  isIit?: boolean;
   totalFee: number;
+  iitFee?: number;
   concession: number;
+  netFee?: number;
   paidAmount: number;
   balanceDue: number;
+  regularPaid?: number;
+  regularBalanceDue?: number;
+  iitPaid?: number;
+  iitBalanceDue?: number;
   canEditReceipts?: boolean;
   onEditReceipt?: (payment: ErpFeePayment) => void;
   onDeleteReceipt?: (payment: ErpFeePayment) => void;
@@ -40,10 +48,17 @@ export function FeeReceiptModal({
   onClose,
   payment,
   student,
+  isIit,
   totalFee,
+  iitFee = 0,
   concession,
+  netFee,
   paidAmount,
   balanceDue,
+  regularPaid,
+  regularBalanceDue,
+  iitPaid,
+  iitBalanceDue,
   canEditReceipts = false,
   onEditReceipt,
   onDeleteReceipt,
@@ -53,7 +68,15 @@ export function FeeReceiptModal({
 
   if (!isOpen || !payment || !student) return null;
 
-  const netPayable = Math.max(0, totalFee - concession);
+  const effectiveIsIit = student.grade
+    ? isIitEligible(student.grade, student.section)
+    : Boolean(isIit ?? student.isIit);
+  const effectiveIitFee = effectiveIsIit ? Math.max(0, Number(iitFee || 0)) : 0;
+  const showIitBreakdown = effectiveIsIit && effectiveIitFee > 0;
+  const netPayable =
+    netFee !== undefined
+      ? netFee
+      : Math.max(0, totalFee + effectiveIitFee - concession);
 
   const handleDownloadPdf = async () => {
     if (isExporting) return;
@@ -62,10 +85,17 @@ export function FeeReceiptModal({
       const res = await downloadFeeReceiptPdf({
         payment,
         student,
+        isIit: effectiveIsIit,
         totalFee,
+        iitFee: effectiveIitFee,
         concession,
+        netFee: netPayable,
         paidAmount,
         balanceDue,
+        regularPaid,
+        regularBalanceDue,
+        iitPaid,
+        iitBalanceDue,
       });
       if (res.method === "share") {
         toast({
@@ -210,6 +240,45 @@ export function FeeReceiptModal({
               </div>
             </div>
           </div>
+
+          {/* Separate School Fee & IIT Fee Breakdown (Class 6-9 Sec D with IIT Fee > 0) */}
+          {showIitBreakdown && (
+            <div className="bg-white border border-amber-200 rounded-xl p-3 space-y-2 text-[11px]">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#244B3C]">
+                Fee Breakdown
+              </p>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-slate-700">School Fee</span>
+                  {regularPaid !== undefined && regularBalanceDue !== undefined && (
+                    <span className="text-[10px] text-slate-500 ml-1.5">
+                      (Paid {formatINR(regularPaid)} • Due {formatINR(regularBalanceDue)})
+                    </span>
+                  )}
+                </div>
+                <span className="font-bold text-slate-900">{formatINR(totalFee)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                <div>
+                  <span className="font-semibold text-amber-800">IIT Fee</span>
+                  {iitPaid !== undefined && iitBalanceDue !== undefined && (
+                    <span className="text-[10px] text-slate-500 ml-1.5">
+                      (Paid {formatINR(iitPaid)} • Due {formatINR(iitBalanceDue)})
+                    </span>
+                  )}
+                </div>
+                <span className="font-bold text-amber-800">
+                  {formatINR(effectiveIitFee)}
+                </span>
+              </div>
+              {concession > 0 && (
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-emerald-700">
+                  <span className="font-semibold">Concession</span>
+                  <span className="font-bold">-{formatINR(concession)}</span>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Ledger Balance Snapshot */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 grid grid-cols-3 gap-2 text-center text-[11px]">

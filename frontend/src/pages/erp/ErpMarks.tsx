@@ -535,7 +535,7 @@ export default function ErpMarks() {
               placeholder="Select student"
               options={classStudents.map((stu) => ({
                 value: stu.admissionNo,
-                badge: stu.rollNo ? `#${stu.rollNo}` : undefined,
+                badge: stu.rollNo ? String(stu.rollNo) : undefined,
                 label: stu.studentName,
                 subtitle: stu.admissionNo,
               }))}

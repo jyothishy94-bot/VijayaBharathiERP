@@ -16,6 +16,7 @@ import {
   getErpMe,
   getStoredErpToken,
   getStoredErpUser,
+  isIitEligible,
 } from "@/lib/erpApi";
 
 function useErpAuthGuard() {
@@ -89,16 +90,23 @@ export function ErpStudentProfilePage() {
                 <GraduationCap className="w-3.5 h-3.5 text-[#244B3C]" /> Class &amp; Section
               </span>
               <p className="font-semibold text-slate-900 mt-1 text-sm">
-                {student.grade} – Section {student.section} (Roll #{student.rollNo || "—"})
+                {student.grade} – Section {student.section} (Roll {student.rollNo || "—"})
               </p>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <span className="text-slate-500 flex items-center gap-1">
-                <User className="w-3.5 h-3.5 text-[#244B3C]" /> Guardian &amp; Stream
+                <User className="w-3.5 h-3.5 text-[#244B3C]" /> Guardian
               </span>
-              <p className="font-semibold text-slate-900 mt-1 text-sm">
-                {student.guardianName || "—"} • {student.stream === "IIT_FOUNDATION" ? "IIT Foundation" : "General"}
-              </p>
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
+                <p className="font-semibold text-slate-900 text-sm">
+                  {student.guardianName || "—"}
+                </p>
+                {isIitEligible(student.grade, student.section) && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                    IIT
+                  </span>
+                )}
+              </div>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <span className="text-slate-500 flex items-center gap-1">

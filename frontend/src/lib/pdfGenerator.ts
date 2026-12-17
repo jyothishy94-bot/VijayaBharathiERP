@@ -12,6 +12,7 @@ export interface PdfReceiptStudentInfo {
   section: string;
   rollNo?: string;
   guardianName?: string;
+  isIit?: boolean;
 }
 
 export interface PdfDownloadResult {
@@ -22,10 +23,17 @@ export interface PdfDownloadResult {
 export interface FeeReceiptPdfInput {
   payment: ErpFeePayment;
   student: PdfReceiptStudentInfo;
+  isIit?: boolean;
   totalFee: number;
+  iitFee?: number;
   concession: number;
+  netFee?: number;
   paidAmount: number;
   balanceDue: number;
+  regularPaid?: number;
+  regularBalanceDue?: number;
+  iitPaid?: number;
+  iitBalanceDue?: number;
 }
 
 export interface ProgressCardPdfInput {
@@ -310,7 +318,12 @@ export async function downloadFeeReceiptPdf(
   input: FeeReceiptPdfInput
 ): Promise<PdfDownloadResult> {
   const { payment, student, totalFee, concession, paidAmount, balanceDue } = input;
-  const netPayable = Math.max(0, totalFee - concession);
+  const effectiveIitFee = input.isIit ? Math.max(0, Number(input.iitFee || 0)) : 0;
+  const showIitBreakdown = Boolean(input.isIit && effectiveIitFee > 0);
+  const netPayable =
+    input.netFee !== undefined
+      ? input.netFee
+      : Math.max(0, totalFee + effectiveIitFee - concession);
   const pdf = new PdfCanvas();
 
   const margin = 36;
@@ -318,8 +331,9 @@ export async function downloadFeeReceiptPdf(
   let y = drawSchoolHeader(pdf, "OFFICIAL FEE RECEIPT");
 
   // Outer card frame
+  const extraHeight = showIitBreakdown ? 78 : 0;
   const cardStartY = y;
-  pdf.strokeRect(margin, cardStartY, contentW, 560, COLOR_BORDER, 1);
+  pdf.strokeRect(margin, cardStartY, contentW, 560 + extraHeight, COLOR_BORDER, 1);
 
   // Receipt No + Date + PAID badge strip
   pdf.fillRect(margin + 14, y + 14, contentW - 28, 44, COLOR_CREAM);
@@ -372,7 +386,7 @@ export async function downloadFeeReceiptPdf(
     ["Admission No.", student.admissionNo || "-"],
     ["Class & Section", `${student.grade || "-"} - Section ${student.section || "A"}`],
   ];
-  if (student.rollNo) studentRows.push(["Roll No.", `#${student.rollNo}`]);
+  if (student.rollNo) studentRows.push(["Roll No.", String(student.rollNo)]);
   if (student.guardianName) studentRows.push(["Parent / Guardian", student.guardianName]);
 
   const rowH = 26;
@@ -448,7 +462,69 @@ export async function downloadFeeReceiptPdf(
     });
   }
 
-  y += payRows.length * rowH + 22;
+  y += payRows.length * rowH + 18;
+
+  if (showIitBreakdown) {
+    pdf.drawText("FEE BREAKDOWN", margin + 16, y, {
+      font: "F2",
+      size: 9,
+      color: COLOR_GREEN,
+    });
+    y += 8;
+
+    const regPaidText =
+      input.regularPaid !== undefined ? `  |  Paid: ${formatRs(input.regularPaid)}` : "";
+    const regDueText =
+      input.regularBalanceDue !== undefined
+        ? `  |  Due: ${formatRs(input.regularBalanceDue)}`
+        : "";
+    const iitPaidText =
+      input.iitPaid !== undefined ? `  |  Paid: ${formatRs(input.iitPaid)}` : "";
+    const iitDueText =
+      input.iitBalanceDue !== undefined
+        ? `  |  Due: ${formatRs(input.iitBalanceDue)}`
+        : "";
+
+    const breakdownRows: Array<[string, string]> = [
+      ["School Fee", `${formatRs(totalFee)}${regPaidText}${regDueText}`],
+      ["IIT Fee", `${formatRs(effectiveIitFee)}${iitPaidText}${iitDueText}`],
+    ];
+
+    const bdRowH = 24;
+    for (let i = 0; i < breakdownRows.length; i++) {
+      const ry = y + i * bdRowH;
+      pdf.fillRect(
+        margin + 14,
+        ry,
+        tableW,
+        bdRowH,
+        i === 1 ? COLOR_CREAM : COLOR_WHITE
+      );
+      pdf.strokeRect(margin + 14, ry, tableW, bdRowH, COLOR_BORDER, 0.6);
+      pdf.drawLine(
+        margin + 14 + labelW,
+        ry,
+        margin + 14 + labelW,
+        ry + bdRowH,
+        COLOR_BORDER,
+        0.6
+      );
+
+      pdf.drawText(breakdownRows[i][0], margin + 24, ry + 15.5, {
+        font: "F2",
+        size: 9.5,
+        color: i === 1 ? COLOR_AMBER_TEXT : COLOR_SLATE_600,
+      });
+      pdf.drawText(breakdownRows[i][1], margin + 14 + labelW + 12, ry + 15.5, {
+        font: "F2",
+        size: 9.5,
+        color: COLOR_SLATE_900,
+        maxWidth: tableW - labelW - 24,
+      });
+    }
+
+    y += breakdownRows.length * bdRowH + 18;
+  }
 
   // Ledger Summary 3 Boxes
   const boxGap = 10;
@@ -486,7 +562,7 @@ export async function downloadFeeReceiptPdf(
   });
 
   // Footer & Authorized Signature
-  const footerY = cardStartY + 510;
+  const footerY = cardStartY + 510 + extraHeight;
   pdf.drawLine(margin + 14, footerY - 22, margin + contentW - 14, footerY - 22, COLOR_BORDER, 0.7);
   pdf.drawText("System Verified Official Receipt", margin + 16, footerY - 4, {
     font: "F2",
@@ -494,14 +570,16 @@ export async function downloadFeeReceiptPdf(
     color: COLOR_SLATE_900,
   });
   pdf.drawText(
-    `Recorded By: ${payment.recordedBy || "Principal Office"}  |  Total Fee: ${formatRs(totalFee)}  |  Concession: ${formatRs(concession)}`,
+    showIitBreakdown
+      ? `Recorded By: ${payment.recordedBy || "Principal Office"}  |  School Fee: ${formatRs(totalFee)}  |  IIT Fee: ${formatRs(effectiveIitFee)}  |  Concession: ${formatRs(concession)}`
+      : `Recorded By: ${payment.recordedBy || "Principal Office"}  |  Total Fee: ${formatRs(totalFee)}  |  Concession: ${formatRs(concession)}`,
     margin + 16,
     footerY + 12,
     {
       font: "F1",
       size: 8.5,
       color: COLOR_SLATE_600,
-      maxWidth: 330,
+      maxWidth: 345,
     }
   );
 
@@ -564,7 +642,7 @@ export async function downloadProgressCardPdf(
   });
 
   pdf.drawText(
-    `Class: ${student.grade || "-"} - Section ${student.section || "A"}   |   Roll No: #${student.rollNo || "-"}`,
+    `Class: ${student.grade || "-"} - Section ${student.section || "A"}   |   Roll No: ${student.rollNo || "-"}`,
     margin + 14,
     y + 52,
     {

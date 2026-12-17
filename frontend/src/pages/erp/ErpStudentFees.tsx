@@ -16,6 +16,7 @@ import {
   fetchStudentFees,
   getStoredErpToken,
   getStoredErpUser,
+  isIitEligible,
 } from "@/lib/erpApi";
 
 function formatINR(val: number): string {
@@ -68,11 +69,22 @@ export default function ErpStudentFees() {
 
   if (!user || user.role !== "parent") return null;
 
+  const isIit = Boolean(
+    feeData?.isIit ?? isIitEligible(user.grade, user.section)
+  );
   const totalFee = feeData?.totalFee || 0;
+  const iitFee = isIit ? feeData?.iitFee || 0 : 0;
   const concession = feeData?.concession || 0;
-  const netFee = Math.max(0, totalFee - concession);
+  const netFee = feeData?.netFee ?? Math.max(0, totalFee + iitFee - concession);
   const paidAmount = feeData?.paidAmount || 0;
   const balanceDue = feeData?.balanceDue || 0;
+  const regularPaid = feeData?.regularPaid ?? paidAmount;
+  const regularBalanceDue =
+    feeData?.regularBalanceDue ??
+    Math.max(0, Math.max(0, totalFee - concession) - regularPaid);
+  const iitPaid = feeData?.iitPaid ?? 0;
+  const iitBalanceDue = feeData?.iitBalanceDue ?? Math.max(0, iitFee - iitPaid);
+  const showIitBreakdown = isIit && iitFee > 0;
   const payments = feeData?.payments || [];
 
   return (
@@ -161,6 +173,80 @@ export default function ErpStudentFees() {
             </div>
           </div>
 
+          {showIitBreakdown && (
+            <div className="bg-white border border-amber-200 rounded-2xl p-4 shadow-sm space-y-2.5 text-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span className="font-serif font-bold text-sm text-[#244B3C]">
+                  Fee Breakdown
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                  IIT
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center bg-[#F8FAFC] border border-slate-200 rounded-xl p-2.5">
+                <div className="text-left">
+                  <p className="text-[10px] text-slate-500 font-semibold uppercase">
+                    School Fee
+                  </p>
+                  <p className="font-bold text-slate-900 mt-0.5">
+                    {formatINR(totalFee)}
+                  </p>
+                </div>
+                <div className="border-x border-slate-200">
+                  <p className="text-[10px] text-emerald-700 font-semibold uppercase">
+                    Paid
+                  </p>
+                  <p className="font-bold text-emerald-700 mt-0.5">
+                    {formatINR(regularPaid)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-rose-600 font-semibold uppercase">
+                    Due
+                  </p>
+                  <p
+                    className={`font-bold mt-0.5 ${
+                      regularBalanceDue > 0 ? "text-rose-600" : "text-emerald-700"
+                    }`}
+                  >
+                    {formatINR(regularBalanceDue)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center bg-[#FDF6EC] border border-amber-200/80 rounded-xl p-2.5">
+                <div className="text-left">
+                  <p className="text-[10px] text-amber-800 font-semibold uppercase">
+                    IIT Fee
+                  </p>
+                  <p className="font-bold text-amber-900 mt-0.5">
+                    {formatINR(iitFee)}
+                  </p>
+                </div>
+                <div className="border-x border-amber-200/80">
+                  <p className="text-[10px] text-emerald-700 font-semibold uppercase">
+                    Paid
+                  </p>
+                  <p className="font-bold text-emerald-700 mt-0.5">
+                    {formatINR(iitPaid)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-rose-600 font-semibold uppercase">
+                    Due
+                  </p>
+                  <p
+                    className={`font-bold mt-0.5 ${
+                      iitBalanceDue > 0 ? "text-rose-600" : "text-emerald-700"
+                    }`}
+                  >
+                    {formatINR(iitBalanceDue)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {netFee > 0 && balanceDue === 0 && (
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-emerald-800 font-semibold">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -241,12 +327,20 @@ export default function ErpStudentFees() {
             studentName: user.name,
             grade: user.grade || "",
             section: user.section || "A",
+            isIit,
           }
         }
+        isIit={isIit}
         totalFee={totalFee}
+        iitFee={iitFee}
         concession={concession}
+        netFee={netFee}
         paidAmount={paidAmount}
         balanceDue={balanceDue}
+        regularPaid={regularPaid}
+        regularBalanceDue={regularBalanceDue}
+        iitPaid={iitPaid}
+        iitBalanceDue={iitBalanceDue}
       />
     </ErpLayout>
   );

@@ -679,7 +679,7 @@ export default function ErpAttendance() {
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-amber-200 text-[#244B3C] font-mono text-[11px] font-bold shrink-0">
-                                  #{stu.rollNo || "—"}
+                                  {stu.rollNo || "—"}
                                 </span>
                                 <p className="font-bold text-sm text-slate-900 truncate">
                                   {stu.studentName}
@@ -816,7 +816,7 @@ export default function ErpAttendance() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">
-                      #{stu.rollNo || "—"}
+                      {stu.rollNo || "—"}
                     </span>
                     <p className="font-bold text-sm text-slate-900 truncate">
                       {stu.studentName}

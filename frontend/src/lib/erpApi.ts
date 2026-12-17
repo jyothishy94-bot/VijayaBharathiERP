@@ -20,7 +20,7 @@ export interface ErpStudent {
   studentName: string;
   grade: string;
   section: string;
-  stream: "General" | "IIT_FOUNDATION" | string;
+  stream: "IIT" | "" | string;
   gender: "Male" | "Female" | string;
   guardianName: string;
   phone: string;
@@ -38,7 +38,8 @@ export interface ErpSummary {
   classesCovered?: number;
   classCounts?: Record<string, number>;
   sectionCounts?: Record<string, number>;
-  streamCounts?: { General: number; IIT_FOUNDATION: number };
+  iitStudents?: number;
+  streamCounts?: { IIT?: number; IIT_FOUNDATION?: number };
   student?: ErpStudent;
 }
 
@@ -486,10 +487,18 @@ export interface ErpStudentFeeLedger {
   grade: string;
   section: string;
   guardianName: string;
+  isIit: boolean;
   totalFee: number;
+  iitFee: number;
   concession: number;
+  grossTotal: number;
+  netFee: number;
   paidAmount: number;
   balanceDue: number;
+  iitPaid: number;
+  iitBalanceDue: number;
+  regularPaid: number;
+  regularBalanceDue: number;
   payments: ErpFeePayment[];
   updatedAt?: string;
 }
@@ -511,11 +520,20 @@ export interface ErpStudentFeesResponse {
     section: string;
     rollNo: string;
     guardianName: string;
+    isIit?: boolean;
   };
+  isIit: boolean;
   totalFee: number;
+  iitFee: number;
   concession: number;
+  grossTotal: number;
+  netFee: number;
   paidAmount: number;
   balanceDue: number;
+  iitPaid: number;
+  iitBalanceDue: number;
+  regularPaid: number;
+  regularBalanceDue: number;
   payments: ErpFeePayment[];
 }
 
@@ -546,6 +564,7 @@ export async function saveFeeStructure(payload: {
   section?: string;
   applyToClass?: boolean;
   totalFee: number;
+  iitFee?: number;
   concession: number;
 }): Promise<{ ok: boolean; updatedCount: number }> {
   const response = await fetch(getBackendUrl("/api/erp/fees/structure"), {
@@ -668,7 +687,7 @@ export interface ExamSubjectScheme {
   hasInternals: boolean;
 }
 
-export function isIitEligible(grade: string, section: string): boolean {
+export function isIitEligible(grade?: string, section?: string): boolean {
   return (
     IIT_ELIGIBLE_CLASSES.has(String(grade || "").trim()) &&
     String(section || "").trim().toUpperCase() === "D"

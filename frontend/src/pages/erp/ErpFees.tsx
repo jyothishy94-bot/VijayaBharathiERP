@@ -25,6 +25,7 @@ import {
   fetchClassFees,
   getStoredErpToken,
   getStoredErpUser,
+  isIitEligible,
   recordFeePayment,
   saveFeeStructure,
   updateFeePayment,
@@ -46,7 +47,7 @@ const CLASS_OPTIONS = [
   "Class 10",
 ];
 
-const FEE_HEAD_OPTIONS = [
+const BASE_FEE_HEAD_OPTIONS = [
   "Tuition Fee",
   "Term 1 Fee",
   "Term 2 Fee",
@@ -56,6 +57,23 @@ const FEE_HEAD_OPTIONS = [
   "Books & Uniform",
   "Other",
 ];
+
+function getFeeHeadOptions(grade?: string, section?: string): string[] {
+  if (isIitEligible(grade, section)) {
+    return [
+      "Tuition Fee",
+      "IIT Fee",
+      "Term 1 Fee",
+      "Term 2 Fee",
+      "Term 3 Fee",
+      "Transport Fee",
+      "Exam Fee",
+      "Books & Uniform",
+      "Other",
+    ];
+  }
+  return BASE_FEE_HEAD_OPTIONS;
+}
 
 const PAYMENT_MODE_OPTIONS = ["Cash", "UPI", "Bank Transfer", "Cheque"];
 
@@ -99,7 +117,9 @@ export default function ErpFees() {
   const [structureSection, setStructureSection] = useState<string>("All");
   const [structureAdmNo, setStructureAdmNo] = useState<string>("");
   const [structureStudentName, setStructureStudentName] = useState<string>("");
+  const [structureStudentIsIit, setStructureStudentIsIit] = useState<boolean>(false);
   const [structureTotalFee, setStructureTotalFee] = useState<string>("");
+  const [structureIitFee, setStructureIitFee] = useState<string>("0");
   const [structureConcession, setStructureConcession] = useState<string>("0");
   const [savingStructure, setSavingStructure] = useState<boolean>(false);
 
@@ -139,18 +159,32 @@ export default function ErpFees() {
     isOpen: boolean;
     payment: ErpFeePayment | null;
     student: ReceiptStudentInfo | null;
+    isIit: boolean;
     totalFee: number;
+    iitFee: number;
     concession: number;
+    netFee: number;
     paidAmount: number;
     balanceDue: number;
+    regularPaid: number;
+    regularBalanceDue: number;
+    iitPaid: number;
+    iitBalanceDue: number;
   }>({
     isOpen: false,
     payment: null,
     student: null,
+    isIit: false,
     totalFee: 0,
+    iitFee: 0,
     concession: 0,
+    netFee: 0,
     paidAmount: 0,
     balanceDue: 0,
+    regularPaid: 0,
+    regularBalanceDue: 0,
+    iitPaid: 0,
+    iitBalanceDue: 0,
   });
 
   useEffect(() => {
@@ -196,28 +230,57 @@ export default function ErpFees() {
     setStructureSection(section);
     setStructureAdmNo("");
     setStructureStudentName("");
+    setStructureStudentIsIit(false);
     setStructureTotalFee("");
+    setStructureIitFee("0");
     setStructureConcession("0");
     setShowStructureModal(true);
   };
 
   const openStudentStructureModal = (stu: ErpStudentFeeLedger) => {
+    const stuIit = isIitEligible(stu.grade, stu.section);
     setStructureMode("student");
     setStructureAdmNo(stu.admissionNo);
     setStructureStudentName(stu.studentName);
+    setStructureStudentIsIit(stuIit);
     setStructureTotalFee(stu.totalFee > 0 ? String(stu.totalFee) : "");
+    setStructureIitFee(stuIit && stu.iitFee > 0 ? String(stu.iitFee) : "0");
     setStructureConcession(String(stu.concession || 0));
     setShowStructureModal(true);
   };
 
+  const showStructureIitField =
+    structureMode === "student"
+      ? structureStudentIsIit
+      : isIitEligible(structureGrade, structureSection);
+
+  const previewSchoolNum = Math.max(0, Number(structureTotalFee || 0) || 0);
+  const previewIitNum = showStructureIitField
+    ? Math.max(0, Number(structureIitFee || 0) || 0)
+    : 0;
+  const previewConcessionNum = Math.max(0, Number(structureConcession || 0) || 0);
+  const previewNetTotal = Math.max(
+    0,
+    previewSchoolNum + previewIitNum - previewConcessionNum
+  );
+
   const handleSaveStructure = async (e: React.FormEvent) => {
     e.preventDefault();
     const totalNum = Number(structureTotalFee);
+    const iitNum = showStructureIitField ? Number(structureIitFee || 0) : 0;
     const concessionNum = Number(structureConcession || 0);
     if (Number.isNaN(totalNum) || totalNum < 0) {
       toast({
-        title: "Invalid Total Fee",
-        description: "Enter a valid non-negative fee amount.",
+        title: "Invalid School Fee",
+        description: "Enter a valid non-negative school fee amount.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (Number.isNaN(iitNum) || iitNum < 0) {
+      toast({
+        title: "Invalid IIT Fee",
+        description: "Enter a valid non-negative IIT fee amount.",
         variant: "destructive",
       });
       return;
@@ -240,12 +303,14 @@ export default function ErpFees() {
               grade: structureGrade,
               section: structureSection,
               totalFee: totalNum,
+              iitFee: iitNum,
               concession: concessionNum,
             }
           : {
               applyToClass: false,
               admissionNo: structureAdmNo,
               totalFee: totalNum,
+              iitFee: iitNum,
               concession: concessionNum,
             }
       );
@@ -324,11 +389,19 @@ export default function ErpFees() {
           section: res.ledger.section,
           rollNo: res.ledger.rollNo,
           guardianName: res.ledger.guardianName,
+          isIit: res.ledger.isIit,
         },
+        isIit: res.ledger.isIit,
         totalFee: res.ledger.totalFee,
+        iitFee: res.ledger.iitFee,
         concession: res.ledger.concession,
+        netFee: res.ledger.netFee,
         paidAmount: res.ledger.paidAmount,
         balanceDue: res.ledger.balanceDue,
+        regularPaid: res.ledger.regularPaid,
+        regularBalanceDue: res.ledger.regularBalanceDue,
+        iitPaid: res.ledger.iitPaid,
+        iitBalanceDue: res.ledger.iitBalanceDue,
       });
     } catch (err) {
       toast({
@@ -354,11 +427,19 @@ export default function ErpFees() {
         section: stu.section,
         rollNo: stu.rollNo,
         guardianName: stu.guardianName,
+        isIit: stu.isIit,
       },
+      isIit: stu.isIit,
       totalFee: stu.totalFee,
+      iitFee: stu.iitFee,
       concession: stu.concession,
+      netFee: stu.netFee,
       paidAmount: stu.paidAmount,
       balanceDue: stu.balanceDue,
+      regularPaid: stu.regularPaid,
+      regularBalanceDue: stu.regularBalanceDue,
+      iitPaid: stu.iitPaid,
+      iitBalanceDue: stu.iitBalanceDue,
     });
   };
 
@@ -423,10 +504,17 @@ export default function ErpFees() {
             prev.payment?.receiptNo === res.payment.receiptNo
               ? res.payment
               : prev.payment,
+          isIit: res.ledger.isIit,
           totalFee: res.ledger.totalFee,
+          iitFee: res.ledger.iitFee,
           concession: res.ledger.concession,
+          netFee: res.ledger.netFee,
           paidAmount: res.ledger.paidAmount,
           balanceDue: res.ledger.balanceDue,
+          regularPaid: res.ledger.regularPaid,
+          regularBalanceDue: res.ledger.regularBalanceDue,
+          iitPaid: res.ledger.iitPaid,
+          iitBalanceDue: res.ledger.iitBalanceDue,
         }));
       }
 
@@ -471,10 +559,17 @@ export default function ErpFees() {
         } else {
           setReceiptModalState((prev) => ({
             ...prev,
+            isIit: res.ledger.isIit,
             totalFee: res.ledger.totalFee,
+            iitFee: res.ledger.iitFee,
             concession: res.ledger.concession,
+            netFee: res.ledger.netFee,
             paidAmount: res.ledger.paidAmount,
             balanceDue: res.ledger.balanceDue,
+            regularPaid: res.ledger.regularPaid,
+            regularBalanceDue: res.ledger.regularBalanceDue,
+            iitPaid: res.ledger.iitPaid,
+            iitBalanceDue: res.ledger.iitBalanceDue,
           }));
         }
       }
@@ -509,10 +604,17 @@ export default function ErpFees() {
       grade: info.grade,
       section: info.section,
       guardianName: info.guardianName || "",
+      isIit: receiptModalState.isIit,
       totalFee: receiptModalState.totalFee,
+      iitFee: receiptModalState.iitFee,
       concession: receiptModalState.concession,
+      netFee: receiptModalState.netFee,
       paidAmount: receiptModalState.paidAmount,
       balanceDue: receiptModalState.balanceDue,
+      iitPaid: receiptModalState.iitPaid,
+      iitBalanceDue: receiptModalState.iitBalanceDue,
+      regularPaid: receiptModalState.regularPaid,
+      regularBalanceDue: receiptModalState.regularBalanceDue,
       payments: receiptModalState.payment ? [receiptModalState.payment] : [],
     };
   };
@@ -627,7 +729,11 @@ export default function ErpFees() {
       ) : (
         <div className="space-y-3 pb-4">
           {students.map((stu) => {
-            const netFee = Math.max(0, stu.totalFee - stu.concession);
+            const stuIsIit = isIitEligible(stu.grade, stu.section);
+            const effectiveIitFee = stuIsIit ? stu.iitFee || 0 : 0;
+            const netFee =
+              stu.netFee ??
+              Math.max(0, stu.totalFee + effectiveIitFee - stu.concession);
             return (
               <div
                 key={stu.admissionNo}
@@ -639,13 +745,18 @@ export default function ErpFees() {
                       <span className="px-2 py-0.5 rounded-md bg-[#E8E5EC] text-[#244B3C] font-mono text-[11px] font-bold">
                         {stu.admissionNo}
                       </span>
+                      {stuIsIit && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          IIT
+                        </span>
+                      )}
                       <p className="font-bold text-sm text-slate-900 truncate">
                         {stu.studentName}
                       </p>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">
                       {stu.grade} – Section {stu.section}
-                      {stu.rollNo ? ` • Roll #${stu.rollNo}` : ""}
+                      {stu.rollNo ? ` • Roll ${stu.rollNo}` : ""}
                       {stu.concession > 0
                         ? ` • Concession: ${formatINR(stu.concession)}`
                         : ""}
@@ -687,6 +798,22 @@ export default function ErpFees() {
                     </p>
                   </div>
                 </div>
+
+                {stuIsIit && effectiveIitFee > 0 && (
+                  <div className="px-3 py-2 rounded-xl bg-[#FDF6EC] border border-amber-200/80 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-700 font-medium">
+                      School Fee: <strong className="text-slate-900">{formatINR(stu.totalFee)}</strong> • IIT Fee:{" "}
+                      <strong className="text-amber-800">{formatINR(effectiveIitFee)}</strong>
+                    </span>
+                    <span
+                      className={`font-bold shrink-0 ${
+                        stu.iitBalanceDue > 0 ? "text-rose-600" : "text-emerald-700"
+                      }`}
+                    >
+                      IIT Due: {formatINR(stu.iitBalanceDue)}
+                    </span>
+                  </div>
+                )}
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-2">
@@ -778,7 +905,7 @@ export default function ErpFees() {
 
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
-                  Annual / Total Fee (₹) *
+                  School Fee (₹) *
                 </label>
                 <input
                   type="number"
@@ -791,6 +918,23 @@ export default function ErpFees() {
                   className="w-full px-3 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 outline-none focus:border-[#244B3C]"
                 />
               </div>
+
+              {showStructureIitField && (
+                <div>
+                  <label className="font-semibold text-amber-800 block mb-1">
+                    IIT Fee (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={structureIitFee}
+                    onChange={(e) => setStructureIitFee(e.target.value)}
+                    placeholder="e.g. 8000"
+                    className="w-full px-3 py-2.5 bg-[#FDF6EC] border border-amber-200 rounded-xl text-sm font-semibold text-slate-900 outline-none focus:border-[#244B3C]"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
@@ -805,6 +949,13 @@ export default function ErpFees() {
                   placeholder="0"
                   className="w-full px-3 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 outline-none focus:border-[#244B3C]"
                 />
+              </div>
+
+              <div className="px-3 py-2 rounded-xl bg-[#F8FAFC] border border-slate-200 flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-600">Net Total</span>
+                <span className="font-extrabold text-[#244B3C] text-sm">
+                  {formatINR(previewNetTotal)}
+                </span>
               </div>
 
               <button
@@ -882,7 +1033,10 @@ export default function ErpFees() {
                     label="Select Fee Head"
                     value={payFeeHead}
                     onChange={setPayFeeHead}
-                    options={FEE_HEAD_OPTIONS.map((head) => ({
+                    options={getFeeHeadOptions(
+                      collectTarget.grade,
+                      collectTarget.section
+                    ).map((head) => ({
                       value: head,
                       label: head,
                     }))}
@@ -905,6 +1059,19 @@ export default function ErpFees() {
                   />
                 </div>
               </div>
+
+              {isIitEligible(collectTarget.grade, collectTarget.section) &&
+                payFeeHead === "IIT Fee" &&
+                collectTarget.iitFee > 0 && (
+                  <div className="px-3 py-2 rounded-xl bg-[#FDF6EC] border border-amber-200 flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-amber-900">
+                      IIT Fee Balance
+                    </span>
+                    <span className="font-bold text-rose-600">
+                      IIT Due: {formatINR(collectTarget.iitBalanceDue)}
+                    </span>
+                  </div>
+                )}
 
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">
@@ -1060,10 +1227,17 @@ export default function ErpFees() {
         }
         payment={receiptModalState.payment}
         student={receiptModalState.student}
+        isIit={receiptModalState.isIit}
         totalFee={receiptModalState.totalFee}
+        iitFee={receiptModalState.iitFee}
         concession={receiptModalState.concession}
+        netFee={receiptModalState.netFee}
         paidAmount={receiptModalState.paidAmount}
         balanceDue={receiptModalState.balanceDue}
+        regularPaid={receiptModalState.regularPaid}
+        regularBalanceDue={receiptModalState.regularBalanceDue}
+        iitPaid={receiptModalState.iitPaid}
+        iitBalanceDue={receiptModalState.iitBalanceDue}
         canEditReceipts={isPrincipal}
         onEditReceipt={(pay) => {
           const ledger = getReceiptModalStudentLedger();
@@ -1139,10 +1313,16 @@ export default function ErpFees() {
                     label="Select Fee Head"
                     value={editFeeHead}
                     onChange={setEditFeeHead}
-                    options={(FEE_HEAD_OPTIONS.includes(editFeeHead)
-                      ? FEE_HEAD_OPTIONS
-                      : [editFeeHead, ...FEE_HEAD_OPTIONS]
-                    ).map((head) => ({ value: head, label: head }))}
+                    options={(() => {
+                      const base = getFeeHeadOptions(
+                        editReceiptTarget.student.grade,
+                        editReceiptTarget.student.section
+                      );
+                      const list = base.includes(editFeeHead)
+                        ? base
+                        : [editFeeHead, ...base];
+                      return list.map((head) => ({ value: head, label: head }));
+                    })()}
                     className="px-3 py-2 text-xs"
                   />
                 </div>
@@ -1162,6 +1342,19 @@ export default function ErpFees() {
                   />
                 </div>
               </div>
+
+              {isIitEligible(collectTarget.grade, collectTarget.section) &&
+                payFeeHead === "IIT Fee" &&
+                collectTarget.iitFee > 0 && (
+                  <div className="px-3 py-2 rounded-xl bg-[#FDF6EC] border border-amber-200 flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-amber-900">
+                      IIT Fee Balance
+                    </span>
+                    <span className="font-bold text-rose-600">
+                      IIT Due: {formatINR(collectTarget.iitBalanceDue)}
+                    </span>
+                  </div>
+                )}
 
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">

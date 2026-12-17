@@ -2106,6 +2106,23 @@ def _normalize_erp_section(raw_section):
     return sec[0] if sec else "A"
 
 
+IIT_ELIGIBLE_GRADES = ("Class 6", "Class 7", "Class 8", "Class 9")
+
+
+def is_iit_eligible(grade, section):
+    norm_grade = _normalize_erp_grade(grade) or str(grade or "").strip()
+    norm_section = _normalize_erp_section(section)
+    return (norm_grade in IIT_ELIGIBLE_GRADES) and (norm_section == "D")
+
+
+def _normalize_student_record(stu):
+    if not isinstance(stu, dict):
+        return stu
+    out = dict(stu)
+    out["stream"] = "IIT" if is_iit_eligible(out.get("grade"), out.get("section")) else ""
+    return out
+
+
 def _safe_student_doc_id(admission_no):
     cleaned = str(admission_no or "").strip().upper().replace("/", "-")
     sanitized = re.sub(r"[^A-Za-z0-9_.-]+", "_", cleaned).strip("_-")
@@ -2581,12 +2598,12 @@ def erp_me():
         )
         if not student:
             return jsonify({"error": "Student record not found"}), 404
-        return _no_store_json({"user": user, "summary": {"student": student}})
+        return _no_store_json({"user": user, "summary": {"student": _normalize_student_record(student)}})
 
     active_students = [s for s in students if s.get("status", "Active") == "Active"]
     class_counts = {}
     section_counts = {}
-    stream_counts = {"General": 0, "IIT_FOUNDATION": 0}
+    iit_students = 0
     for stu in active_students:
         grade = stu.get("grade", "")
         section = stu.get("section", "A")
@@ -2594,8 +2611,8 @@ def erp_me():
             class_counts[grade] = class_counts.get(grade, 0) + 1
             sec_key = f"{grade} - {section}"
             section_counts[sec_key] = section_counts.get(sec_key, 0) + 1
-        stream_key = "IIT_FOUNDATION" if stu.get("stream") == "IIT_FOUNDATION" else "General"
-        stream_counts[stream_key] += 1
+        if is_iit_eligible(grade, section):
+            iit_students += 1
 
     return _no_store_json({
         "user": user,
@@ -2605,7 +2622,8 @@ def erp_me():
             "classesCovered": len(class_counts),
             "classCounts": class_counts,
             "sectionCounts": section_counts,
-            "streamCounts": stream_counts,
+            "iitStudents": iit_students,
+            "streamCounts": {"IIT": iit_students, "IIT_FOUNDATION": iit_students},
         },
     })
 
@@ -2774,7 +2792,11 @@ def erp_students_route():
     if request.method == "GET":
         if user.get("role") == "parent":
             target_adm = str(user.get("admissionNo") or "").strip().upper()
-            own = [s for s in students if str(s.get("admissionNo") or "").strip().upper() == target_adm]
+            own = [
+                _normalize_student_record(s)
+                for s in students
+                if str(s.get("admissionNo") or "").strip().upper() == target_adm
+            ]
             return _no_store_json({"students": own, "storage": storage_mode})
 
         grade_filter = str(request.args.get("grade") or "").strip()
@@ -2799,7 +2821,7 @@ def erp_students_route():
                 ]).lower()
                 if q not in hay:
                     continue
-            filtered.append(stu)
+            filtered.append(_normalize_student_record(stu))
 
         return _no_store_json({"students": filtered, "storage": storage_mode})
 
@@ -2830,8 +2852,7 @@ def erp_students_route():
         return jsonify({"error": f"Admission No. {admission_no} already exists."}), 409
 
     roll_no = str(data.get("rollNo") or "").strip() or _next_roll_no(students, grade, section)
-    raw_stream = str(data.get("stream") or "General").strip()
-    stream = "IIT_FOUNDATION" if raw_stream.upper() in ("IIT", "IIT_FOUNDATION", "IIT FOUNDATION") else "General"
+    stream = "IIT" if is_iit_eligible(grade, section) else ""
     gender = "Female" if str(data.get("gender") or "").strip().lower() == "female" else "Male"
     status = "Inactive" if str(data.get("status") or "Active").strip() == "Inactive" else "Active"
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
@@ -2916,9 +2937,7 @@ def erp_student_detail_route(admission_no):
             updated["section"] = _normalize_erp_section(updated.get("section"))
         if "rollNo" in data:
             updated["rollNo"] = str(data.get("rollNo") or "").strip()
-        if "stream" in data:
-            raw_stream = str(data.get("stream") or "General").strip()
-            updated["stream"] = "IIT_FOUNDATION" if raw_stream.upper() in ("IIT", "IIT_FOUNDATION", "IIT FOUNDATION") else "General"
+        updated["stream"] = "IIT" if is_iit_eligible(updated.get("grade"), updated.get("section")) else ""
         if "gender" in data:
             updated["gender"] = "Female" if str(data.get("gender") or "").strip().lower() == "female" else "Male"
         if "guardianName" in data:
@@ -3030,8 +3049,7 @@ def _process_bulk_student_rows(rows, user):
         if not roll_no:
             roll_no = _next_roll_no(working_list, grade, section)
 
-        raw_stream = str(row.get("stream") or (existing.get("stream") if existing else "General") or "General").strip()
-        stream = "IIT_FOUNDATION" if raw_stream.upper() in ("IIT", "IIT_FOUNDATION", "IIT FOUNDATION") else "General"
+        stream = "IIT" if is_iit_eligible(grade, section) else ""
         raw_gender = str(row.get("gender") or (existing.get("gender") if existing else "Male") or "Male").strip().lower()
         gender = "Female" if raw_gender == "female" else "Male"
         raw_status = str(row.get("status") or (existing.get("status") if existing else "Active") or "Active").strip()
@@ -3333,7 +3351,7 @@ def _build_sample_students_xlsx():
             "Aarav Kumar",
             "Class 9",
             "D",
-            "IIT Foundation",
+            "IIT",
             "Male",
             "2012-04-15",
             "Ramesh Kumar",
@@ -3346,7 +3364,7 @@ def _build_sample_students_xlsx():
             "Ananya Reddy",
             "Class 8",
             "A",
-            "General",
+            "",
             "Female",
             "2013-08-22",
             "Suresh Reddy",
@@ -3586,7 +3604,7 @@ def erp_sync_approved_admissions():
             "studentName": str(adm.get("studentName") or "").strip(),
             "grade": grade,
             "section": section,
-            "stream": "IIT_FOUNDATION" if adm.get("stream") == "IIT_FOUNDATION" else "General",
+            "stream": "IIT" if is_iit_eligible(grade, section) else "",
             "gender": "Female" if str(adm.get("gender") or "").lower() == "female" else "Male",
             "guardianName": str(adm.get("guardianName") or "").strip(),
             "phone": str(adm.get("phone") or "").strip(),
@@ -4094,11 +4112,19 @@ def erp_student_attendance_route(admission_no):
 
 def _build_student_fee_view(student, fee_doc=None):
     adm_no = str(student.get("admissionNo") or "").strip().upper()
+    grade = str(student.get("grade") or "")
+    section = str(student.get("section") or "A")
+    is_iit = is_iit_eligible(grade, section)
     doc = dict(fee_doc or {})
     try:
         total_fee = round(max(0.0, float(doc.get("totalFee") or 0)), 2)
     except (TypeError, ValueError):
         total_fee = 0.0
+    try:
+        raw_iit_fee = round(max(0.0, float(doc.get("iitFee") or 0)), 2)
+    except (TypeError, ValueError):
+        raw_iit_fee = 0.0
+    effective_iit_fee = raw_iit_fee if is_iit else 0.0
     try:
         concession = round(max(0.0, float(doc.get("concession") or 0)), 2)
     except (TypeError, ValueError):
@@ -4115,20 +4141,45 @@ def _build_student_fee_view(student, fee_doc=None):
         reverse=True,
     )
 
+    gross_total = round(total_fee + effective_iit_fee, 2)
+    net_fee = round(max(0.0, gross_total - concession), 2)
     paid_amount = round(sum(float(p.get("amount") or 0) for p in payments), 2)
-    balance_due = round(max(0.0, total_fee - concession - paid_amount), 2)
+    balance_due = round(max(0.0, net_fee - paid_amount), 2)
+
+    iit_paid = round(
+        sum(
+            float(p.get("amount") or 0)
+            for p in payments
+            if str(p.get("feeHead") or "").strip() == "IIT Fee"
+        ),
+        2,
+    )
+    regular_paid = round(max(0.0, paid_amount - iit_paid), 2)
+    regular_net = round(max(0.0, total_fee - concession), 2)
+    leftover_concession = round(max(0.0, concession - total_fee), 2)
+    iit_net = round(max(0.0, effective_iit_fee - leftover_concession), 2)
+    regular_balance_due = round(max(0.0, regular_net - regular_paid), 2)
+    iit_balance_due = round(max(0.0, iit_net - iit_paid), 2)
 
     return {
         "admissionNo": adm_no,
         "rollNo": str(student.get("rollNo") or ""),
         "studentName": str(student.get("studentName") or ""),
-        "grade": str(student.get("grade") or ""),
-        "section": str(student.get("section") or "A"),
+        "grade": grade,
+        "section": section,
         "guardianName": str(student.get("guardianName") or ""),
+        "isIit": is_iit,
         "totalFee": total_fee,
+        "iitFee": effective_iit_fee,
         "concession": concession,
+        "grossTotal": gross_total,
+        "netFee": net_fee,
         "paidAmount": paid_amount,
         "balanceDue": balance_due,
+        "iitPaid": iit_paid,
+        "iitBalanceDue": iit_balance_due,
+        "regularPaid": regular_paid,
+        "regularBalanceDue": regular_balance_due,
         "payments": payments,
         "updatedAt": str(doc.get("updatedAt") or ""),
     }
@@ -4195,8 +4246,7 @@ def erp_fees_collection_route():
             if q not in hay:
                 continue
 
-        net_expected = max(0.0, view["totalFee"] - view["concession"])
-        total_expected += net_expected
+        total_expected += view["netFee"]
         total_collected += view["paidAmount"]
         total_pending += view["balanceDue"]
         student_ledgers.append(view)
@@ -4222,11 +4272,12 @@ def erp_fees_structure_route():
     data = request.get_json(silent=True) or {}
     try:
         total_fee = round(float(data.get("totalFee") if data.get("totalFee") is not None else 0), 2)
+        iit_fee = round(float(data.get("iitFee") if data.get("iitFee") is not None else 0), 2)
         concession = round(float(data.get("concession") if data.get("concession") is not None else 0), 2)
-        if total_fee < 0 or concession < 0:
+        if total_fee < 0 or iit_fee < 0 or concession < 0:
             raise ValueError
     except (TypeError, ValueError):
-        return jsonify({"error": "totalFee and concession must be non-negative numbers."}), 400
+        return jsonify({"error": "totalFee, iitFee, and concession must be non-negative numbers."}), 400
 
     try:
         students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
@@ -4267,15 +4318,18 @@ def erp_fees_structure_route():
     to_save = {}
     for stu in target_students:
         adm_no = str(stu.get("admissionNo") or "").strip().upper()
+        stu_grade = str(stu.get("grade") or "")
+        stu_section = str(stu.get("section") or "A")
         doc_id = _safe_student_doc_id(adm_no)
         existing = dict(fee_by_adm.get(_normalize_admission_no_token(adm_no)) or {})
         doc = {
             "id": doc_id,
             "admissionNo": adm_no,
             "studentName": str(stu.get("studentName") or ""),
-            "grade": str(stu.get("grade") or ""),
-            "section": str(stu.get("section") or "A"),
+            "grade": stu_grade,
+            "section": stu_section,
             "totalFee": total_fee,
+            "iitFee": iit_fee if is_iit_eligible(stu_grade, stu_section) else 0.0,
             "concession": concession,
             "payments": list(existing.get("payments") or []),
             "updatedAt": now_iso,
@@ -4329,6 +4383,10 @@ def erp_fees_payment_route():
     if not student:
         return jsonify({"error": "Student record not found."}), 404
 
+    stu_is_iit = is_iit_eligible(student.get("grade"), student.get("section"))
+    if fee_head == "IIT Fee" and not stu_is_iit:
+        return jsonify({"error": "IIT Fee is only applicable for Class 6 to Class 9 Section D."}), 400
+
     adm_no = str(student.get("admissionNo") or "").strip().upper()
     adm_token = _normalize_admission_no_token(adm_no)
     existing = dict(
@@ -4361,6 +4419,7 @@ def erp_fees_payment_route():
         "grade": str(student.get("grade") or ""),
         "section": str(student.get("section") or "A"),
         "totalFee": float(existing.get("totalFee") or 0),
+        "iitFee": round(max(0.0, float(existing.get("iitFee") or 0)), 2) if stu_is_iit else 0.0,
         "concession": float(existing.get("concession") or 0),
         "payments": payments,
         "updatedAt": now_iso,
@@ -4445,6 +4504,8 @@ def erp_fees_payment_item_route(admission_no, receipt_no):
             str(data.get("feeHead") if "feeHead" in data else current_pay.get("feeHead") or "Tuition Fee").strip()
             or "Tuition Fee"
         )
+        if fee_head == "IIT Fee" and not is_iit_eligible(student.get("grade"), student.get("section")):
+            return jsonify({"error": "IIT Fee is only applicable for Class 6 to Class 9 Section D."}), 400
         payment_mode = (
             str(data.get("paymentMode") if "paymentMode" in data else current_pay.get("paymentMode") or "Cash").strip()
             or "Cash"
@@ -4464,6 +4525,7 @@ def erp_fees_payment_item_route(admission_no, receipt_no):
         }
         payments[match_idx] = updated_payment
 
+    stu_is_iit = is_iit_eligible(student.get("grade"), student.get("section"))
     doc_id = str(existing.get("id") or _safe_student_doc_id(adm_no))
     doc = {
         "id": doc_id,
@@ -4472,6 +4534,7 @@ def erp_fees_payment_item_route(admission_no, receipt_no):
         "grade": str(student.get("grade") or existing.get("grade") or ""),
         "section": str(student.get("section") or existing.get("section") or "A"),
         "totalFee": float(existing.get("totalFee") or 0),
+        "iitFee": round(max(0.0, float(existing.get("iitFee") or 0)), 2) if stu_is_iit else 0.0,
         "concession": float(existing.get("concession") or 0),
         "payments": payments,
         "updatedAt": now_iso,
@@ -4530,11 +4593,20 @@ def erp_student_fee_route(admission_no):
             "section": view["section"],
             "rollNo": view["rollNo"],
             "guardianName": view["guardianName"],
+            "isIit": view["isIit"],
         },
+        "isIit": view["isIit"],
         "totalFee": view["totalFee"],
+        "iitFee": view["iitFee"],
         "concession": view["concession"],
+        "grossTotal": view["grossTotal"],
+        "netFee": view["netFee"],
         "paidAmount": view["paidAmount"],
         "balanceDue": view["balanceDue"],
+        "iitPaid": view["iitPaid"],
+        "iitBalanceDue": view["iitBalanceDue"],
+        "regularPaid": view["regularPaid"],
+        "regularBalanceDue": view["regularBalanceDue"],
         "payments": view["payments"],
     })
 
@@ -4552,7 +4624,6 @@ BASE_EXAM_SUBJECTS = [
     "Social Studies",
     "Computer",
 ]
-IIT_ELIGIBLE_GRADES = ("Class 6", "Class 7", "Class 8", "Class 9")
 SMALL_SA_SUBJECTS = ("Physics", "Biology")
 
 
@@ -4588,7 +4659,7 @@ def _get_subject_scheme(exam_name, grade, section, subject):
     is_fa = str(exam_name or "").strip().upper().startswith("FA")
 
     if canon_subject == "IIT":
-        eligible = (norm_grade in IIT_ELIGIBLE_GRADES) and (norm_section == "D")
+        eligible = is_iit_eligible(norm_grade, norm_section)
         return {
             "eligible": eligible,
             "subject": "IIT",
@@ -4680,10 +4751,8 @@ def _exam_doc_id(exam_name, grade, section, subject):
 
 
 def _get_eligible_subjects_for_class_section(grade, section):
-    norm_grade = _normalize_erp_grade(grade) or str(grade or "").strip()
-    norm_section = _normalize_erp_section(section)
     subjects = list(BASE_EXAM_SUBJECTS)
-    if norm_grade in IIT_ELIGIBLE_GRADES and norm_section == "D":
+    if is_iit_eligible(grade, section):
         subjects.append("IIT")
     return subjects
 

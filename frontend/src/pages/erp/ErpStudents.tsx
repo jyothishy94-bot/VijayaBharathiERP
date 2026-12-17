@@ -31,6 +31,7 @@ import {
   getStoredErpToken,
   getStoredErpUser,
   importErpStudentsFile,
+  isIitEligible,
   updateErpStudent,
 } from "@/lib/erpApi";
 import { buildSampleStudentsXlsxBase64, saveFileToDevice } from "@/lib/nativeDownload";
@@ -72,7 +73,7 @@ const SAMPLE_STUDENT_ROWS: string[][] = [
     "Aarav Kumar",
     "Class 9",
     "D",
-    "IIT Foundation",
+    "IIT",
     "Male",
     "2012-04-15",
     "Ramesh Kumar",
@@ -85,7 +86,7 @@ const SAMPLE_STUDENT_ROWS: string[][] = [
     "Ananya Reddy",
     "Class 8",
     "A",
-    "General",
+    "",
     "Female",
     "2013-08-22",
     "Suresh Reddy",
@@ -183,7 +184,7 @@ const EMPTY_FORM: Partial<ErpStudent> = {
   grade: "Class 9",
   section: "A",
   rollNo: "",
-  stream: "General",
+  stream: "",
   gender: "Male",
   guardianName: "",
   phone: "",
@@ -318,9 +319,13 @@ export default function ErpStudents() {
     }
     setSavingStudent(true);
     try {
+      const payload: Partial<ErpStudent> = {
+        ...formData,
+        stream: isIitEligible(formData.grade, formData.section) ? "IIT" : "",
+      };
       const saved = editingAdmNo
-        ? await updateErpStudent(editingAdmNo, formData)
-        : await createErpStudent(formData);
+        ? await updateErpStudent(editingAdmNo, payload)
+        : await createErpStudent(payload);
 
       const currentGrade =
         myClassOnly && user.assignedGrade ? user.assignedGrade : gradeFilter;
@@ -649,7 +654,7 @@ export default function ErpStudents() {
                       <span className="font-mono text-xs font-bold text-[#1d4ed8]">
                         {stu.admissionNo}
                       </span>
-                      {stu.stream === "IIT_FOUNDATION" && (
+                      {isIitEligible(stu.grade, stu.section) && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
                           IIT
                         </span>
@@ -659,7 +664,7 @@ export default function ErpStudents() {
                       {stu.studentName}
                     </h4>
                     <p className="text-xs text-slate-600">
-                      {stu.grade} – Sec {stu.section} • Roll #{stu.rollNo || "—"}
+                      {stu.grade} – Sec {stu.section} • Roll {stu.rollNo || "—"}
                     </p>
                   </div>
                   <span
@@ -808,7 +813,13 @@ export default function ErpStudents() {
                   <ErpSelect
                     label="Select Class"
                     value={formData.grade || "Class 9"}
-                    onChange={(val) => setFormData({ ...formData, grade: val })}
+                    onChange={(val) =>
+                      setFormData({
+                        ...formData,
+                        grade: val,
+                        stream: isIitEligible(val, formData.section) ? "IIT" : "",
+                      })
+                    }
                     options={VALID_CLASSES.map((g) => ({ value: g, label: g }))}
                     className="px-3 py-2 text-sm font-medium"
                   />
@@ -819,22 +830,14 @@ export default function ErpStudents() {
                   <ErpSelect
                     label="Select Section"
                     value={formData.section || "A"}
-                    onChange={(val) => setFormData({ ...formData, section: val })}
+                    onChange={(val) =>
+                      setFormData({
+                        ...formData,
+                        section: val,
+                        stream: isIitEligible(formData.grade, val) ? "IIT" : "",
+                      })
+                    }
                     options={SECTIONS.map((s) => ({ value: s, label: `Section ${s}` }))}
-                    className="px-3 py-2 text-sm font-medium"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">Stream</label>
-                  <ErpSelect
-                    label="Select Stream"
-                    value={formData.stream || "General"}
-                    onChange={(val) => setFormData({ ...formData, stream: val })}
-                    options={[
-                      { value: "General", label: "General" },
-                      { value: "IIT_FOUNDATION", label: "IIT Foundation" },
-                    ]}
                     className="px-3 py-2 text-sm font-medium"
                   />
                 </div>
@@ -852,6 +855,17 @@ export default function ErpStudents() {
                     className="px-3 py-2 text-sm font-medium"
                   />
                 </div>
+
+                {isIitEligible(formData.grade, formData.section) && (
+                  <div className="sm:col-span-2 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FDF6EC] border border-amber-200 text-xs">
+                    <span className="font-semibold text-slate-700">
+                      Track (Class 6–9 Section D)
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                      IIT
+                    </span>
+                  </div>
+                )}
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
