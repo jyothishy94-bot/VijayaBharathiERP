@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpSelect } from "@/components/ErpSelect";
 import { useToast } from "@/hooks/use-toast";
 import {
   ErpTeacher,
@@ -581,40 +582,37 @@ export default function ErpTeachers() {
                   <label className="font-semibold text-slate-700 block mb-1">
                     Assigned Class
                   </label>
-                  <select
+                  <ErpSelect
+                    label="Select Assigned Class"
                     value={form.assignedGrade}
-                    onChange={(e) =>
-                      setForm({ ...form, assignedGrade: e.target.value })
+                    onChange={(val) =>
+                      setForm({ ...form, assignedGrade: val })
                     }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-slate-900 outline-none"
-                  >
-                    <option value="">All Classes</option>
-                    {VALID_CLASSES.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: "All Classes" },
+                      ...VALID_CLASSES.map((g) => ({ value: g, label: g })),
+                    ]}
+                    className="px-3 py-2 text-xs"
+                  />
                 </div>
 
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">
                     Assigned Section
                   </label>
-                  <select
+                  <ErpSelect
+                    label="Select Assigned Section"
                     disabled={!form.assignedGrade}
                     value={form.assignedSection}
-                    onChange={(e) =>
-                      setForm({ ...form, assignedSection: e.target.value })
+                    onChange={(val) =>
+                      setForm({ ...form, assignedSection: val })
                     }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-slate-900 outline-none disabled:opacity-50"
-                  >
-                    {SECTIONS.map((s) => (
-                      <option key={s} value={s}>
-                        Section {s}
-                      </option>
-                    ))}
-                  </select>
+                    options={SECTIONS.map((s) => ({
+                      value: s,
+                      label: `Section ${s}`,
+                    }))}
+                    className="px-3 py-2 text-xs"
+                  />
                 </div>
               </div>
 
@@ -635,20 +633,21 @@ export default function ErpTeachers() {
                   <label className="font-semibold text-slate-700 block mb-1">
                     Account Status
                   </label>
-                  <select
+                  <ErpSelect
+                    label="Select Account Status"
                     value={form.status}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       setForm({
                         ...form,
-                        status:
-                          e.target.value === "Inactive" ? "Inactive" : "Active",
+                        status: val === "Inactive" ? "Inactive" : "Active",
                       })
                     }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-slate-900 outline-none"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
+                    options={[
+                      { value: "Active", label: "Active" },
+                      { value: "Inactive", label: "Inactive" },
+                    ]}
+                    className="px-3 py-2 text-xs"
+                  />
                 </div>
               </div>
 

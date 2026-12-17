@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpSelect } from "@/components/ErpSelect";
 import { ErpUser, getStoredErpToken, getStoredErpUser } from "@/lib/erpApi";
 import {
   createNotice,
@@ -213,17 +214,16 @@ export default function ErpNotices() {
               <label className="text-xs font-semibold text-slate-700 block mb-1">
                 Category / Priority
               </label>
-              <select
+              <ErpSelect
+                label="Select Notice Category"
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-xs font-semibold text-slate-900 outline-none"
-              >
-                {NOTICE_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+                onChange={setCategory}
+                options={NOTICE_CATEGORIES.map((cat) => ({
+                  value: cat,
+                  label: cat,
+                }))}
+                className="px-3 py-2 text-xs"
+              />
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-700 block mb-1">

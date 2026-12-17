@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpSelect } from "@/components/ErpSelect";
 import { useToast } from "@/hooks/use-toast";
 import {
   BulkImportResult,
@@ -589,33 +590,29 @@ export default function ErpStudents() {
               </button>
             )}
 
-            <select
+            <ErpSelect
+              label="Select Class"
               value={gradeFilter}
               disabled={myClassOnly}
-              onChange={(e) => setGradeFilter(e.target.value)}
-              className="flex-1 min-w-[120px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 outline-none disabled:opacity-60"
-            >
-              <option value="All">All Classes</option>
-              {VALID_CLASSES.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
+              onChange={setGradeFilter}
+              options={[
+                { value: "All", label: "All Classes" },
+                ...VALID_CLASSES.map((g) => ({ value: g, label: g })),
+              ]}
+              className="flex-1 min-w-[120px] px-3 py-2 text-xs"
+            />
 
-            <select
+            <ErpSelect
+              label="Select Section"
               value={sectionFilter}
               disabled={myClassOnly}
-              onChange={(e) => setSectionFilter(e.target.value)}
-              className="flex-1 min-w-[110px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 outline-none disabled:opacity-60"
-            >
-              <option value="All">All Sections</option>
-              {SECTIONS.map((s) => (
-                <option key={s} value={s}>
-                  Section {s}
-                </option>
-              ))}
-            </select>
+              onChange={setSectionFilter}
+              options={[
+                { value: "All", label: "All Sections" },
+                ...SECTIONS.map((s) => ({ value: s, label: `Section ${s}` })),
+              ]}
+              className="flex-1 min-w-[110px] px-3 py-2 text-xs"
+            />
           </div>
         </div>
 
@@ -808,56 +805,52 @@ export default function ErpStudents() {
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">Grade *</label>
-                  <select
+                  <ErpSelect
+                    label="Select Class"
                     value={formData.grade || "Class 9"}
-                    onChange={(e) => setFormData({ ...formData, grade: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
-                  >
-                    {VALID_CLASSES.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, grade: val })}
+                    options={VALID_CLASSES.map((g) => ({ value: g, label: g }))}
+                    className="px-3 py-2 text-sm font-medium"
+                  />
                 </div>
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">Section *</label>
-                  <select
+                  <ErpSelect
+                    label="Select Section"
                     value={formData.section || "A"}
-                    onChange={(e) => setFormData({ ...formData, section: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
-                  >
-                    {SECTIONS.map((s) => (
-                      <option key={s} value={s}>
-                        Section {s}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, section: val })}
+                    options={SECTIONS.map((s) => ({ value: s, label: `Section ${s}` }))}
+                    className="px-3 py-2 text-sm font-medium"
+                  />
                 </div>
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">Stream</label>
-                  <select
+                  <ErpSelect
+                    label="Select Stream"
                     value={formData.stream || "General"}
-                    onChange={(e) => setFormData({ ...formData, stream: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
-                  >
-                    <option value="General">General</option>
-                    <option value="IIT_FOUNDATION">IIT Foundation</option>
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, stream: val })}
+                    options={[
+                      { value: "General", label: "General" },
+                      { value: "IIT_FOUNDATION", label: "IIT Foundation" },
+                    ]}
+                    className="px-3 py-2 text-sm font-medium"
+                  />
                 </div>
 
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">Gender</label>
-                  <select
+                  <ErpSelect
+                    label="Select Gender"
                     value={formData.gender || "Male"}
-                    onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none"
-                  >
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                  </select>
+                    onChange={(val) => setFormData({ ...formData, gender: val })}
+                    options={[
+                      { value: "Male", label: "Male" },
+                      { value: "Female", label: "Female" },
+                    ]}
+                    className="px-3 py-2 text-sm font-medium"
+                  />
                 </div>
 
                 <div>

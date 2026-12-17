@@ -11,6 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpSelect } from "@/components/ErpSelect";
 import {
   ProgressCardView,
   getGradeBadgeStyle,
@@ -474,49 +475,40 @@ export default function ErpMarks() {
             <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
               Exam
             </label>
-            <select
+            <ErpSelect
+              label="Select Exam"
               value={examName}
-              onChange={(e) => setExamName(e.target.value)}
-              className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
-            >
-              {EXAM_OPTIONS.map((ex) => (
-                <option key={ex} value={ex}>
-                  {ex}
-                </option>
-              ))}
-            </select>
+              onChange={setExamName}
+              options={EXAM_OPTIONS.map((ex) => ({ value: ex, label: ex }))}
+              className="px-2.5 py-2 text-xs font-bold"
+            />
           </div>
           <div>
             <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
               Class
             </label>
-            <select
+            <ErpSelect
+              label="Select Class"
               value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-              className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
-            >
-              {CLASS_OPTIONS.map((cls) => (
-                <option key={cls} value={cls}>
-                  {cls}
-                </option>
-              ))}
-            </select>
+              onChange={setGrade}
+              options={CLASS_OPTIONS.map((cls) => ({ value: cls, label: cls }))}
+              className="px-2.5 py-2 text-xs font-bold"
+            />
           </div>
           <div>
             <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
               Section
             </label>
-            <select
+            <ErpSelect
+              label="Select Section"
               value={section}
-              onChange={(e) => setSection(e.target.value)}
-              className="w-full px-2.5 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
-            >
-              {SECTION_OPTIONS.map((sec) => (
-                <option key={sec} value={sec}>
-                  Sec {sec}
-                </option>
-              ))}
-            </select>
+              onChange={setSection}
+              options={SECTION_OPTIONS.map((sec) => ({
+                value: sec,
+                label: `Sec ${sec}`,
+              }))}
+              className="px-2.5 py-2 text-xs font-bold"
+            />
           </div>
         </div>
 
@@ -534,17 +526,21 @@ export default function ErpMarks() {
               No active students in {grade} – Section {section}.
             </div>
           ) : (
-            <select
+            <ErpSelect
+              label={`Select Student (${grade} – Sec ${section})`}
               value={selectedStudentAdm}
-              onChange={(e) => setSelectedStudentAdm(e.target.value)}
-              className="w-full px-3 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:border-[#244B3C]"
-            >
-              {classStudents.map((stu) => (
-                <option key={stu.admissionNo} value={stu.admissionNo}>
-                  #{stu.rollNo || "—"} • {stu.studentName} ({stu.admissionNo})
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedStudentAdm}
+              searchable
+              searchPlaceholder="Search student name, roll no, or admission no..."
+              placeholder="Select student"
+              options={classStudents.map((stu) => ({
+                value: stu.admissionNo,
+                badge: stu.rollNo ? `#${stu.rollNo}` : undefined,
+                label: stu.studentName,
+                subtitle: stu.admissionNo,
+              }))}
+              className="px-3 py-2.5 text-xs font-bold"
+            />
           )}
         </div>
 

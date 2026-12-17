@@ -17,6 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpSelect } from "@/components/ErpSelect";
 import { useToast } from "@/hooks/use-toast";
 import {
   AttendanceDayType,
@@ -288,34 +289,29 @@ export default function ErpAttendance() {
             <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
               Class
             </label>
-            <select
+            <ErpSelect
+              label="Select Class"
               value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-xs font-semibold text-slate-900 outline-none"
-            >
-              {VALID_CLASSES.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
+              onChange={setGrade}
+              options={VALID_CLASSES.map((g) => ({ value: g, label: g }))}
+              className="px-3 py-2 text-xs"
+            />
           </div>
 
           <div>
             <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
               Section
             </label>
-            <select
+            <ErpSelect
+              label="Select Section"
               value={section}
-              onChange={(e) => setSection(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 focus:bg-white focus:border-[#244B3C] rounded-xl text-xs font-semibold text-slate-900 outline-none"
-            >
-              {SECTIONS.map((s) => (
-                <option key={s} value={s}>
-                  Section {s}
-                </option>
-              ))}
-            </select>
+              onChange={setSection}
+              options={SECTIONS.map((s) => ({
+                value: s,
+                label: `Section ${s}`,
+              }))}
+              className="px-3 py-2 text-xs"
+            />
           </div>
         </div>
 

@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpSelect } from "@/components/ErpSelect";
 import { FeeReceiptModal, ReceiptStudentInfo } from "@/components/FeeReceiptModal";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -553,33 +554,31 @@ export default function ErpFees() {
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
               Class
             </label>
-            <select
+            <ErpSelect
+              label="Select Class"
               value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-              className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-[#244B3C]"
-            >
-              {CLASS_OPTIONS.map((cls) => (
-                <option key={cls} value={cls}>
-                  {cls === "All" ? "All Classes" : cls}
-                </option>
-              ))}
-            </select>
+              onChange={setGrade}
+              options={CLASS_OPTIONS.map((cls) => ({
+                value: cls,
+                label: cls === "All" ? "All Classes" : cls,
+              }))}
+              className="px-3 py-2 text-xs"
+            />
           </div>
           <div>
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
               Section
             </label>
-            <select
+            <ErpSelect
+              label="Select Section"
               value={section}
-              onChange={(e) => setSection(e.target.value)}
-              className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:border-[#244B3C]"
-            >
-              {["All", "A", "B", "C", "D"].map((sec) => (
-                <option key={sec} value={sec}>
-                  {sec === "All" ? "All Sections" : `Section ${sec}`}
-                </option>
-              ))}
-            </select>
+              onChange={setSection}
+              options={["All", "A", "B", "C", "D"].map((sec) => ({
+                value: sec,
+                label: sec === "All" ? "All Sections" : `Section ${sec}`,
+              }))}
+              className="px-3 py-2 text-xs"
+            />
           </div>
         </div>
 
@@ -741,33 +740,31 @@ export default function ErpFees() {
                     <label className="font-semibold text-slate-700 block mb-1">
                       Class
                     </label>
-                    <select
+                    <ErpSelect
+                      label="Select Class"
                       value={structureGrade}
-                      onChange={(e) => setStructureGrade(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
-                    >
-                      {CLASS_OPTIONS.filter((c) => c !== "All").map((cls) => (
-                        <option key={cls} value={cls}>
-                          {cls}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setStructureGrade}
+                      options={CLASS_OPTIONS.filter((c) => c !== "All").map((cls) => ({
+                        value: cls,
+                        label: cls,
+                      }))}
+                      className="px-3 py-2 text-xs"
+                    />
                   </div>
                   <div>
                     <label className="font-semibold text-slate-700 block mb-1">
                       Section
                     </label>
-                    <select
+                    <ErpSelect
+                      label="Select Section"
                       value={structureSection}
-                      onChange={(e) => setStructureSection(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
-                    >
-                      {["All", "A", "B", "C", "D"].map((sec) => (
-                        <option key={sec} value={sec}>
-                          {sec === "All" ? "All Sections" : `Section ${sec}`}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setStructureSection}
+                      options={["All", "A", "B", "C", "D"].map((sec) => ({
+                        value: sec,
+                        label: sec === "All" ? "All Sections" : `Section ${sec}`,
+                      }))}
+                      className="px-3 py-2 text-xs"
+                    />
                   </div>
                 </div>
               ) : (
@@ -881,33 +878,31 @@ export default function ErpFees() {
                   <label className="font-semibold text-slate-700 block mb-1">
                     Fee Head
                   </label>
-                  <select
+                  <ErpSelect
+                    label="Select Fee Head"
                     value={payFeeHead}
-                    onChange={(e) => setPayFeeHead(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
-                  >
-                    {FEE_HEAD_OPTIONS.map((head) => (
-                      <option key={head} value={head}>
-                        {head}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setPayFeeHead}
+                    options={FEE_HEAD_OPTIONS.map((head) => ({
+                      value: head,
+                      label: head,
+                    }))}
+                    className="px-3 py-2 text-xs"
+                  />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">
                     Payment Mode
                   </label>
-                  <select
+                  <ErpSelect
+                    label="Select Payment Mode"
                     value={payMode}
-                    onChange={(e) => setPayMode(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
-                  >
-                    {PAYMENT_MODE_OPTIONS.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {mode}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setPayMode}
+                    options={PAYMENT_MODE_OPTIONS.map((mode) => ({
+                      value: mode,
+                      label: mode,
+                    }))}
+                    className="px-3 py-2 text-xs"
+                  />
                 </div>
               </div>
 
@@ -1140,39 +1135,31 @@ export default function ErpFees() {
                   <label className="font-semibold text-slate-700 block mb-1">
                     Fee Head
                   </label>
-                  <select
+                  <ErpSelect
+                    label="Select Fee Head"
                     value={editFeeHead}
-                    onChange={(e) => setEditFeeHead(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
-                  >
-                    {(FEE_HEAD_OPTIONS.includes(editFeeHead)
+                    onChange={setEditFeeHead}
+                    options={(FEE_HEAD_OPTIONS.includes(editFeeHead)
                       ? FEE_HEAD_OPTIONS
                       : [editFeeHead, ...FEE_HEAD_OPTIONS]
-                    ).map((head) => (
-                      <option key={head} value={head}>
-                        {head}
-                      </option>
-                    ))}
-                  </select>
+                    ).map((head) => ({ value: head, label: head }))}
+                    className="px-3 py-2 text-xs"
+                  />
                 </div>
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">
                     Payment Mode
                   </label>
-                  <select
+                  <ErpSelect
+                    label="Select Payment Mode"
                     value={editMode}
-                    onChange={(e) => setEditMode(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none"
-                  >
-                    {(PAYMENT_MODE_OPTIONS.includes(editMode)
+                    onChange={setEditMode}
+                    options={(PAYMENT_MODE_OPTIONS.includes(editMode)
                       ? PAYMENT_MODE_OPTIONS
                       : [editMode, ...PAYMENT_MODE_OPTIONS]
-                    ).map((mode) => (
-                      <option key={mode} value={mode}>
-                        {mode}
-                      </option>
-                    ))}
-                  </select>
+                    ).map((mode) => ({ value: mode, label: mode }))}
+                    className="px-3 py-2 text-xs"
+                  />
                 </div>
               </div>
 
