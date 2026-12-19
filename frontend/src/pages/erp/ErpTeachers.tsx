@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpConfirmModal, ErpConfirmTone } from "@/components/ErpConfirmModal";
 import { ErpSelect } from "@/components/ErpSelect";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -34,6 +35,15 @@ import {
 import { VALID_CLASSES } from "@/lib/firebase";
 
 const SECTIONS = ["A", "B", "C", "D"] as const;
+
+function formatTeacherScopeLabel(assignedGrade?: string, assignedSection?: string): string {
+  const g = String(assignedGrade || "").trim();
+  const s = String(assignedSection || "").trim().toUpperCase();
+  if (!g || !s) return "Scope Required";
+  const gLabel = g.toUpperCase() === "ALL" ? "All Classes" : g;
+  const sLabel = s === "ALL" ? "All Sections" : `Sec ${s}`;
+  return `${gLabel} • ${sLabel}`;
+}
 
 interface TeacherFormState {
   username: string;
@@ -76,6 +86,15 @@ export default function ErpTeachers() {
   const [isSaving, setIsSaving] = useState(false);
   const [modalError, setModalError] = useState("");
   const [busyUsername, setBusyUsername] = useState<string>("");
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    summary?: string;
+    confirmLabel: string;
+    tone: ErpConfirmTone;
+    action: () => Promise<void>;
+  } | null>(null);
+  const [isConfirmBusy, setIsConfirmBusy] = useState(false);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -134,7 +153,7 @@ export default function ErpTeachers() {
     setShowModal(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setModalError("");
 
@@ -170,98 +189,131 @@ export default function ErpTeachers() {
       }
     }
 
-    setIsSaving(true);
-    try {
-      if (editingUsername) {
-        const updated = await updateErpTeacher(editingUsername, {
-          name: cleanName,
-          title: form.title.trim() || "Class Teacher",
-          assignedGrade: cleanGrade,
-          assignedSection: cleanSection,
-          status: form.status,
-          ...(cleanPassword ? { password: cleanPassword } : {}),
-        });
-        toast({
-          title: "Teacher Account Updated",
-          description: cleanPassword
-            ? `${updated.name} (@${updated.username}) details & password updated.`
-            : `${updated.name} (@${updated.username}) details updated.`,
-        });
-      } else {
-        const created = await createErpTeacher({
-          username: cleanUsername,
-          password: cleanPassword,
-          name: cleanName,
-          title: form.title.trim() || "Class Teacher",
-          assignedGrade: cleanGrade,
-          assignedSection: cleanSection,
-          status: form.status,
-        });
-        toast({
-          title: "Teacher Login Created",
-          description: `${created.name} can now log in with ID "${created.username}".`,
-        });
-      }
-      setShowModal(false);
-      await loadTeachers();
-    } catch (err) {
-      setModalError(
-        err instanceof Error ? err.message : "Failed to save teacher login."
-      );
-    } finally {
-      setIsSaving(false);
-    }
+    const scopeLabel = formatTeacherScopeLabel(cleanGrade, cleanSection);
+    const isPasswordReset = Boolean(editingUsername && cleanPassword);
+
+    setConfirmState({
+      title: editingUsername
+        ? isPasswordReset
+          ? "Confirm Update & Password Reset"
+          : "Confirm Save Teacher Changes"
+        : "Confirm Create Teacher Login",
+      description: editingUsername
+        ? isPasswordReset
+          ? "Save updated teacher details and reset their login password?"
+          : "Save changes to this teacher login account?"
+        : "Create this new teacher login account?",
+      summary: `${cleanName} (@${editingUsername || cleanUsername})\nScope: ${scopeLabel}\nStatus: ${form.status}${isPasswordReset ? "\nPassword: Will be reset" : ""}`,
+      confirmLabel: editingUsername ? "Save Changes" : "Create Login",
+      tone: "save",
+      action: async () => {
+        setIsSaving(true);
+        try {
+          if (editingUsername) {
+            const updated = await updateErpTeacher(editingUsername, {
+              name: cleanName,
+              title: form.title.trim() || "Class Teacher",
+              assignedGrade: cleanGrade,
+              assignedSection: cleanSection,
+              status: form.status,
+              ...(cleanPassword ? { password: cleanPassword } : {}),
+            });
+            toast({
+              title: "Teacher Account Updated",
+              description: cleanPassword
+                ? `${updated.name} (@${updated.username}) details & password updated.`
+                : `${updated.name} (@${updated.username}) details updated.`,
+            });
+          } else {
+            const created = await createErpTeacher({
+              username: cleanUsername,
+              password: cleanPassword,
+              name: cleanName,
+              title: form.title.trim() || "Class Teacher",
+              assignedGrade: cleanGrade,
+              assignedSection: cleanSection,
+              status: form.status,
+            });
+            toast({
+              title: "Teacher Login Created",
+              description: `${created.name} can now log in with ID "${created.username}".`,
+            });
+          }
+          setShowModal(false);
+          await loadTeachers();
+        } catch (err) {
+          setModalError(
+            err instanceof Error ? err.message : "Failed to save teacher login."
+          );
+        } finally {
+          setIsSaving(false);
+        }
+      },
+    });
   };
 
-  const handleToggleStatus = async (t: ErpTeacher) => {
+  const handleToggleStatus = (t: ErpTeacher) => {
     const nextStatus = t.status === "Inactive" ? "Active" : "Inactive";
-    setBusyUsername(t.username);
-    try {
-      await updateErpTeacher(t.username, { status: nextStatus });
-      toast({
-        title: `Account ${nextStatus}`,
-        description: `${t.name} (@${t.username}) is now ${nextStatus}.`,
-      });
-      await loadTeachers();
-    } catch (err) {
-      toast({
-        title: "Status Update Failed",
-        description:
-          err instanceof Error ? err.message : "Could not update teacher status.",
-        variant: "destructive",
-      });
-    } finally {
-      setBusyUsername("");
-    }
+    const isActivating = nextStatus === "Active";
+    setConfirmState({
+      title: isActivating ? "Activate Teacher Account" : "Deactivate Teacher Account",
+      description: isActivating
+        ? `Allow ${t.name} (@${t.username}) to sign in and access their assigned scope again?`
+        : `Immediately block ${t.name} (@${t.username}) from signing in or saving changes? Previously saved school records remain safe.`,
+      summary: `${t.name} (@${t.username})\nScope: ${formatTeacherScopeLabel(t.assignedGrade, t.assignedSection)}\nNew Status: ${nextStatus}`,
+      confirmLabel: isActivating ? "Activate" : "Deactivate",
+      tone: isActivating ? "save" : "warning",
+      action: async () => {
+        setBusyUsername(t.username);
+        try {
+          await updateErpTeacher(t.username, { status: nextStatus });
+          toast({
+            title: `Account ${nextStatus}`,
+            description: `${t.name} (@${t.username}) is now ${nextStatus}.`,
+          });
+          await loadTeachers();
+        } catch (err) {
+          toast({
+            title: "Status Update Failed",
+            description:
+              err instanceof Error ? err.message : "Could not update teacher status.",
+            variant: "destructive",
+          });
+        } finally {
+          setBusyUsername("");
+        }
+      },
+    });
   };
 
-  const handleDelete = async (t: ErpTeacher) => {
-    if (
-      typeof window !== "undefined" &&
-      !window.confirm(
-        `Delete teacher login "${t.username}" (${t.name})? This cannot be undone.`
-      )
-    ) {
-      return;
-    }
-    setBusyUsername(t.username);
-    try {
-      await deleteErpTeacher(t.username);
-      toast({
-        title: "Teacher Login Deleted",
-        description: `Removed login "${t.username}" (${t.name}).`,
-      });
-      await loadTeachers();
-    } catch (err) {
-      toast({
-        title: "Delete Failed",
-        description:
-          err instanceof Error ? err.message : "Could not delete teacher login.",
-        variant: "destructive",
-      });
-    } finally {
-      setBusyUsername("");
-    }
+  const handleDelete = (t: ErpTeacher) => {
+    setConfirmState({
+      title: "Delete Teacher Login",
+      description: `Permanently delete teacher login "${t.username}" (${t.name})? This cannot be undone.`,
+      summary: `${t.name} (@${t.username})\nScope: ${formatTeacherScopeLabel(t.assignedGrade, t.assignedSection)}`,
+      confirmLabel: "Delete",
+      tone: "danger",
+      action: async () => {
+        setBusyUsername(t.username);
+        try {
+          await deleteErpTeacher(t.username);
+          toast({
+            title: "Teacher Login Deleted",
+            description: `Removed login "${t.username}" (${t.name}).`,
+          });
+          await loadTeachers();
+        } catch (err) {
+          toast({
+            title: "Delete Failed",
+            description:
+              err instanceof Error ? err.message : "Could not delete teacher login.",
+            variant: "destructive",
+          });
+        } finally {
+          setBusyUsername("");
+        }
+      },
+    });
   };
 
   const handleCopyCredentials = async (t: ErpTeacher) => {
@@ -354,10 +406,10 @@ export default function ErpTeachers() {
             const isInactive = t.status === "Inactive";
             const isRevealed = Boolean(revealedPasswords[t.username]);
             const isBusy = busyUsername === t.username;
-            const assignedLabel =
-              t.assignedGrade && t.assignedSection
-                ? `${t.assignedGrade} – Section ${t.assignedSection}`
-                : "Class & Section Required";
+            const assignedLabel = formatTeacherScopeLabel(
+              t.assignedGrade,
+              t.assignedSection
+            );
 
             return (
               <div
@@ -382,22 +434,24 @@ export default function ErpTeachers() {
                         {isInactive ? "Inactive" : "Active"}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {t.title || "Class Teacher"} •{" "}
-                      <span className="font-semibold text-[#244B3C]">
+                    <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                      <span className="text-xs text-slate-600">
+                        {t.title || "Class Teacher"}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#FDF6EC] border border-amber-200 text-[#244B3C] text-[11px] font-bold">
                         {assignedLabel}
                       </span>
-                    </p>
+                    </div>
                   </div>
 
                   <button
                     type="button"
                     disabled={isBusy}
                     onClick={() => handleToggleStatus(t)}
-                    className={`p-2 rounded-xl border text-xs font-bold shrink-0 ${
+                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold shrink-0 inline-flex items-center gap-1 ${
                       isInactive
-                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                        : "bg-amber-50 border-amber-200 text-amber-700"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100"
+                        : "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100"
                     }`}
                     title={isInactive ? "Activate account" : "Deactivate account"}
                     aria-label={
@@ -406,7 +460,8 @@ export default function ErpTeachers() {
                         : `Deactivate ${t.username}`
                     }
                   >
-                    <Power className="w-4 h-4" />
+                    <Power className="w-3.5 h-3.5" />
+                    <span>{isInactive ? "Activate" : "Deactivate"}</span>
                   </button>
                 </div>
 
@@ -603,7 +658,10 @@ export default function ErpTeachers() {
                       onChange={(val) =>
                         setForm({ ...form, assignedGrade: val })
                       }
-                      options={VALID_CLASSES.map((g) => ({ value: g, label: g }))}
+                      options={[
+                        { value: "ALL", label: "All Classes" },
+                        ...VALID_CLASSES.map((g) => ({ value: g, label: g })),
+                      ]}
                       className="px-3 py-2 text-xs"
                     />
                   </div>
@@ -619,10 +677,13 @@ export default function ErpTeachers() {
                       onChange={(val) =>
                         setForm({ ...form, assignedSection: val })
                       }
-                      options={SECTIONS.map((s) => ({
-                        value: s,
-                        label: `Section ${s}`,
-                      }))}
+                      options={[
+                        { value: "ALL", label: "All Sections" },
+                        ...SECTIONS.map((s) => ({
+                          value: s,
+                          label: `Section ${s}`,
+                        })),
+                      ]}
                       className="px-3 py-2 text-xs"
                     />
                   </div>
@@ -696,6 +757,29 @@ export default function ErpTeachers() {
           </div>
         </div>
       )}
+      <ErpConfirmModal
+        isOpen={Boolean(confirmState)}
+        title={confirmState?.title || "Confirm Action"}
+        description={confirmState?.description || ""}
+        summary={confirmState?.summary}
+        confirmLabel={confirmState?.confirmLabel || "Confirm"}
+        cancelLabel="Recheck"
+        tone={confirmState?.tone || "save"}
+        isBusy={isConfirmBusy}
+        onCancel={() => {
+          if (!isConfirmBusy) setConfirmState(null);
+        }}
+        onConfirm={async () => {
+          if (!confirmState) return;
+          setIsConfirmBusy(true);
+          try {
+            await confirmState.action();
+            setConfirmState(null);
+          } finally {
+            setIsConfirmBusy(false);
+          }
+        }}
+      />
     </ErpLayout>
   );
 }

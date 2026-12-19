@@ -63,13 +63,15 @@ export function getStoredErpToken(): string {
 }
 
 export function normalizeErpUser(raw: Partial<ErpUser>): ErpUser {
+  const rawGrade = String(raw.assignedGrade || "").trim();
+  const rawSection = String(raw.assignedSection || "").trim().toUpperCase();
   return {
     username: String(raw.username || ""),
     role: (raw.role || "parent") as ErpRole,
     name: String(raw.name || ""),
     title: String(raw.title || ""),
-    assignedGrade: String(raw.assignedGrade || "").trim(),
-    assignedSection: String(raw.assignedSection || "").trim().toUpperCase(),
+    assignedGrade: rawGrade.toUpperCase() === "ALL" ? "ALL" : rawGrade,
+    assignedSection: rawSection === "ALL" ? "ALL" : rawSection,
     admissionNo: String(raw.admissionNo || "").trim(),
   };
 }
@@ -96,6 +98,31 @@ function saveErpSession(token: string, user: ErpUser): void {
   }
 }
 
+export const ERP_DEACTIVATED_EVENT = "vbhs-erp-deactivated";
+
+export class ErpApiError extends Error {
+  code?: string;
+  status?: number;
+  constructor(message: string, code?: string, status?: number) {
+    super(message);
+    this.name = "ErpApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function isAccountDeactivatedError(err: unknown): boolean {
+  if (err instanceof ErpApiError && err.code === "ACCOUNT_DEACTIVATED") {
+    return true;
+  }
+  const anyErr = err as { code?: string; message?: string } | null;
+  return Boolean(
+    anyErr &&
+      (anyErr.code === "ACCOUNT_DEACTIVATED" ||
+        String(anyErr.message || "").toLowerCase().includes("deactivated by the principal"))
+  );
+}
+
 export function erpLogout(): void {
   try {
     if (typeof localStorage !== "undefined") {
@@ -107,19 +134,40 @@ export function erpLogout(): void {
   }
 }
 
+export async function erpLogoutAsync(): Promise<void> {
+  try {
+    const token = getStoredErpToken();
+    if (token) {
+      await fetch(getBackendUrl("/api/erp/logout"), {
+        method: "POST",
+        headers: { "X-ERP-Token": token },
+      }).catch(() => undefined);
+    }
+  } finally {
+    erpLogout();
+  }
+}
+
 function getErpAuthHeaders(): Record<string, string> {
   const token = getStoredErpToken();
   return token ? { "X-ERP-Token": token } : {};
 }
 
-async function parseError(response: Response, fallback: string): Promise<string> {
+async function parseError(response: Response, fallback: string): Promise<ErpApiError> {
   try {
     const data = await response.json();
-    if (data?.error) return String(data.error);
+    const code = data?.code ? String(data.code) : undefined;
+    const msg = data?.error ? String(data.error) : fallback;
+    if (code === "ACCOUNT_DEACTIVATED" && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(ERP_DEACTIVATED_EVENT, { detail: { message: msg } })
+      );
+    }
+    return new ErpApiError(msg, code, response.status);
   } catch {
     // Ignore non-JSON body
   }
-  return fallback;
+  return new ErpApiError(fallback, undefined, response.status);
 }
 
 export async function erpLoginParent(admissionNo: string, birthDate: string): Promise<ErpUser> {
@@ -134,7 +182,7 @@ export async function erpLoginParent(admissionNo: string, birthDate: string): Pr
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Admission Number and Date of Birth do not match our records."));
+    throw await parseError(response, "Admission Number and Date of Birth do not match our records.");
   }
 
   const data = await response.json();
@@ -155,7 +203,7 @@ export async function erpLoginStaff(username: string, password: string): Promise
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Invalid Staff ID or password."));
+    throw await parseError(response, "Invalid Staff ID or password.");
   }
 
   const data = await response.json();
@@ -172,10 +220,11 @@ export async function getErpMe(): Promise<{ user: ErpUser; summary: ErpSummary }
   });
 
   if (!response.ok) {
+    const parsedErr = await parseError(response, "Session expired. Please sign in again.");
     if (response.status === 401) {
       erpLogout();
     }
-    throw new Error(await parseError(response, "Session expired. Please sign in again."));
+    throw parsedErr;
   }
 
   const data = await response.json();
@@ -208,7 +257,7 @@ export async function fetchErpStudents(filters?: {
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load student directory."));
+    throw await parseError(response, "Failed to load student directory.");
   }
   const data = await response.json();
   return (data.students || []) as ErpStudent[];
@@ -222,7 +271,7 @@ export async function createErpStudent(payload: Partial<ErpStudent>): Promise<Er
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to create student record."));
+    throw await parseError(response, "Failed to create student record.");
   }
   const data = await response.json();
   return data.student as ErpStudent;
@@ -239,7 +288,7 @@ export async function updateErpStudent(
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to update student record."));
+    throw await parseError(response, "Failed to update student record.");
   }
   const data = await response.json();
   return data.student as ErpStudent;
@@ -259,7 +308,7 @@ export async function deleteErpStudent(
   );
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to update student status."));
+    throw await parseError(response, "Failed to update student status.");
   }
   return response.json();
 }
@@ -274,7 +323,7 @@ export async function bulkImportErpStudents(
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Bulk CSV import failed."));
+    throw await parseError(response, "Bulk CSV import failed.");
   }
   return response.json();
 }
@@ -292,7 +341,7 @@ export async function importErpStudentsFile(file: File): Promise<BulkImportResul
   });
 
   if (!response.ok) {
-    throw new Error(await parseError(response, "Excel / CSV import failed."));
+    throw await parseError(response, "Excel / CSV import failed.");
   }
   return response.json();
 }
@@ -307,7 +356,7 @@ export async function fetchSampleStudentsXlsxBase64(): Promise<string> {
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to generate sample Excel template."));
+    throw await parseError(response, "Failed to generate sample Excel template.");
   }
   const buffer = await response.arrayBuffer();
   const bytes = new Uint8Array(buffer);
@@ -342,6 +391,7 @@ export interface ClassAttendanceResponse {
   lockedForTeacher?: boolean;
   markedByName: string;
   updatedAt: string;
+  schoolPhone?: string;
   students: ClassAttendanceStudent[];
 }
 
@@ -403,7 +453,7 @@ export async function fetchClassAttendance(
     cache: "no-store",
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load class attendance."));
+    throw await parseError(response, "Failed to load class attendance.");
   }
   return response.json();
 }
@@ -429,7 +479,7 @@ export async function saveClassAttendance(payload: {
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to save daily attendance."));
+    throw await parseError(response, "Failed to save daily attendance.");
   }
   return response.json();
 }
@@ -454,7 +504,7 @@ export async function fetchClassAttendanceSummary(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load attendance report."));
+    throw await parseError(response, "Failed to load attendance report.");
   }
   return response.json();
 }
@@ -476,7 +526,7 @@ export async function fetchStudentAttendance(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load student attendance."));
+    throw await parseError(response, "Failed to load student attendance.");
   }
   return response.json();
 }
@@ -569,7 +619,7 @@ export async function fetchClassFees(
     cache: "no-store",
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load fee ledgers."));
+    throw await parseError(response, "Failed to load fee ledgers.");
   }
   return response.json();
 }
@@ -589,7 +639,7 @@ export async function saveFeeStructure(payload: {
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to save fee structure."));
+    throw await parseError(response, "Failed to save fee structure.");
   }
   return response.json();
 }
@@ -608,7 +658,7 @@ export async function recordFeePayment(payload: {
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to record fee payment."));
+    throw await parseError(response, "Failed to record fee payment.");
   }
   return response.json();
 }
@@ -635,7 +685,7 @@ export async function updateFeePayment(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to update fee receipt."));
+    throw await parseError(response, "Failed to update fee receipt.");
   }
   return response.json();
 }
@@ -654,7 +704,7 @@ export async function deleteFeePayment(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to delete fee receipt."));
+    throw await parseError(response, "Failed to delete fee receipt.");
   }
   return response.json();
 }
@@ -671,7 +721,7 @@ export async function fetchStudentFees(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load student fees."));
+    throw await parseError(response, "Failed to load student fees.");
   }
   return response.json();
 }
@@ -845,7 +895,7 @@ export async function fetchSubjectMarks(
     cache: "no-store",
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load subject marks."));
+    throw await parseError(response, "Failed to load subject marks.");
   }
   return response.json();
 }
@@ -869,7 +919,7 @@ export async function saveSubjectMarks(payload: {
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to save subject marks."));
+    throw await parseError(response, "Failed to save subject marks.");
   }
   return response.json();
 }
@@ -891,7 +941,7 @@ export async function fetchStudentProgressCard(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load progress card."));
+    throw await parseError(response, "Failed to load progress card.");
   }
   return response.json();
 }
@@ -945,7 +995,7 @@ export async function fetchStudentAllSubjectMarks(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load student marks."));
+    throw await parseError(response, "Failed to load student marks.");
   }
   return response.json();
 }
@@ -969,7 +1019,7 @@ export async function saveStudentAllSubjectMarks(payload: {
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to save student marks."));
+    throw await parseError(response, "Failed to save student marks.");
   }
   return response.json();
 }
@@ -999,7 +1049,7 @@ export async function fetchErpTeachers(): Promise<ErpTeacher[]> {
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to load teacher accounts."));
+    throw await parseError(response, "Failed to load teacher accounts.");
   }
   const data = await response.json();
   return (data.teachers || []) as ErpTeacher[];
@@ -1020,7 +1070,7 @@ export async function createErpTeacher(payload: {
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to create teacher login."));
+    throw await parseError(response, "Failed to create teacher login.");
   }
   const data = await response.json();
   return data.teacher as ErpTeacher;
@@ -1046,7 +1096,7 @@ export async function updateErpTeacher(
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to update teacher login."));
+    throw await parseError(response, "Failed to update teacher login.");
   }
   const data = await response.json();
   return data.teacher as ErpTeacher;
@@ -1061,7 +1111,113 @@ export async function deleteErpTeacher(username: string): Promise<{ deleted: boo
     }
   );
   if (!response.ok) {
-    throw new Error(await parseError(response, "Failed to delete teacher login."));
+    throw await parseError(response, "Failed to delete teacher login.");
   }
   return response.json();
+}
+
+// --- Draft Auto-Save & School Contact Config ---
+
+function localDraftKey(username: string, module: string, scopeKey: string): string {
+  return `vbhs_erp_draft::${username.trim().toLowerCase()}::${module}::${scopeKey}`;
+}
+
+export function getLocalErpDraft<T = Record<string, unknown>>(
+  username: string,
+  module: "attendance" | "marks",
+  scopeKey: string
+): { data: T; updatedAt: string } | null {
+  try {
+    if (typeof localStorage === "undefined" || !username) return null;
+    const raw = localStorage.getItem(localDraftKey(username, module, scopeKey));
+    if (!raw) return null;
+    return JSON.parse(raw) as { data: T; updatedAt: string };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalErpDraft(
+  username: string,
+  module: "attendance" | "marks",
+  scopeKey: string,
+  data: Record<string, unknown>
+): void {
+  try {
+    if (typeof localStorage === "undefined" || !username) return;
+    localStorage.setItem(
+      localDraftKey(username, module, scopeKey),
+      JSON.stringify({ data, updatedAt: new Date().toISOString() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearLocalErpDraft(
+  username: string,
+  module: "attendance" | "marks",
+  scopeKey: string
+): void {
+  try {
+    if (typeof localStorage === "undefined" || !username) return;
+    localStorage.removeItem(localDraftKey(username, module, scopeKey));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function fetchErpDraft<T = Record<string, unknown>>(
+  module: "attendance" | "marks",
+  scopeKey: string
+): Promise<{ data: T; updatedAt?: string } | null> {
+  const qs = new URLSearchParams({
+    module,
+    scopeKey,
+    _t: String(Date.now()),
+  });
+  const response = await fetch(getBackendUrl(`/api/erp/drafts?${qs.toString()}`), {
+    method: "GET",
+    headers: getErpAuthHeaders(),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw await parseError(response, "Failed to load draft.");
+  }
+  const body = await response.json();
+  if (!body?.draft?.data) return null;
+  return { data: body.draft.data as T, updatedAt: body.draft.updatedAt };
+}
+
+export async function saveErpDraft(
+  module: "attendance" | "marks",
+  scopeKey: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const response = await fetch(getBackendUrl("/api/erp/drafts"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...getErpAuthHeaders() },
+    body: JSON.stringify({ module, scopeKey, data }),
+  });
+  if (!response.ok) {
+    throw await parseError(response, "Failed to save draft.");
+  }
+}
+
+export async function fetchSchoolContactPhone(): Promise<string> {
+  for (const path of ["/api/site-config", "/api/settings"]) {
+    try {
+      const res = await fetch(getBackendUrl(`${path}?_t=${Date.now()}`), {
+        method: "GET",
+        cache: "no-store",
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const phone = String(data?.schoolPhone || data?.phone || "").trim();
+      if (phone) return phone;
+    } catch {
+      // Try next endpoint
+    }
+  }
+  return "";
 }

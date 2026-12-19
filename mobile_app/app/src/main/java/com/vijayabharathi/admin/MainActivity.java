@@ -1,10 +1,12 @@
 package com.vijayabharathi.admin;
 
 import android.app.DownloadManager;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -230,6 +232,85 @@ public class MainActivity extends BridgeActivity {
             } catch (final Exception e) {
                 showToast("Download failed: " + (e.getMessage() != null ? e.getMessage() : "Error"));
             }
+        }
+
+        @JavascriptInterface
+        public void sharePdfToWhatsApp(String base64Data, String fileName, String phone, String caption) {
+            final String safeName = sanitizeFileName(fileName);
+            final String safeCaption = (caption != null && !caption.trim().isEmpty())
+                ? caption.trim()
+                : "Check your student marks";
+            final String cleanPhone = phone != null ? phone.replaceAll("\\D+", "") : "";
+
+            try {
+                String cleanBase64 = base64Data == null ? "" : base64Data.trim();
+                int commaIdx = cleanBase64.indexOf(',');
+                if (cleanBase64.startsWith("data:") && commaIdx >= 0) {
+                    cleanBase64 = cleanBase64.substring(commaIdx + 1);
+                }
+                byte[] bytes = Base64.decode(cleanBase64, Base64.DEFAULT);
+
+                File outFile = new File(getCacheDir(), safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                final Uri uri = FileProvider.getUriForFile(
+                    MainActivity.this,
+                    getPackageName() + ".fileprovider",
+                    outFile
+                );
+
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+                            sendIntent.setType("application/pdf");
+                            sendIntent.putExtra(Intent.EXTRA_STREAM, uri);
+                            sendIntent.putExtra(Intent.EXTRA_TEXT, safeCaption);
+                            sendIntent.addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK
+                            );
+                            sendIntent.setClipData(ClipData.newRawUri("Progress Card PDF", uri));
+
+                            if (!cleanPhone.isEmpty()) {
+                                sendIntent.putExtra("jid", cleanPhone + "@s.whatsapp.net");
+                            }
+
+                            String targetPackage = findInstalledWhatsAppPackage();
+                            if (targetPackage != null) {
+                                sendIntent.setPackage(targetPackage);
+                                startActivity(sendIntent);
+                                return;
+                            }
+
+                            Intent chooser = Intent.createChooser(sendIntent, "Send Progress Card PDF");
+                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(chooser);
+                        } catch (Exception e) {
+                            showToast("Unable to open WhatsApp: " + (e.getMessage() != null ? e.getMessage() : "Error"));
+                        }
+                    }
+                });
+            } catch (final Exception e) {
+                showToast("PDF share failed: " + (e.getMessage() != null ? e.getMessage() : "Error"));
+            }
+        }
+
+        private String findInstalledWhatsAppPackage() {
+            PackageManager pm = getPackageManager();
+            String[] candidates = new String[] { "com.whatsapp", "com.whatsapp.w4b" };
+            for (String pkg : candidates) {
+                try {
+                    pm.getPackageInfo(pkg, 0);
+                    return pkg;
+                } catch (PackageManager.NameNotFoundException ignored) {
+                    // Try next WhatsApp package
+                }
+            }
+            return null;
         }
 
         private String sanitizeFileName(String raw) {

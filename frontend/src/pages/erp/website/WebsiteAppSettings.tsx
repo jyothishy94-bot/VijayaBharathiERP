@@ -15,6 +15,7 @@ import {
   getAdminAuthHeaders,
   getBackendUrl,
 } from "@/lib/firebase";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { WebsiteSubShell } from "./WebsiteSubShell";
 
 export default function WebsiteAppSettings() {
@@ -28,6 +29,7 @@ export default function WebsiteAppSettings() {
     type: "success" | "error" | null;
     text: string;
   }>({ type: null, text: "" });
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
 
   const endpoint = getBackendUrl("/api/admin/settings");
 
@@ -123,7 +125,13 @@ export default function WebsiteAppSettings() {
           <span className="text-xs font-medium">Loading website settings...</span>
         </div>
       ) : (
-        <form onSubmit={handleSave} className="space-y-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setConfirmSaveOpen(true);
+          }}
+          className="space-y-4"
+        >
           {/* Admissions Open / Closed Card */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between gap-3">
@@ -247,6 +255,24 @@ export default function WebsiteAppSettings() {
           </button>
         </form>
       )}
+
+      <ErpConfirmModal
+        isOpen={confirmSaveOpen}
+        title="Save App & Website Settings?"
+        description="This immediately updates live portal settings for the public website and mobile app."
+        summary={`Admissions: ${admissionsOpen ? "Open" : "Closed"} • Public Gallery Auto-Post: ${approvePublicGalleryPosts ? "Direct/Pre-approved" : "Moderated"}`}
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone="save"
+        isBusy={isSaving}
+        onCancel={() => {
+          if (!isSaving) setConfirmSaveOpen(false);
+        }}
+        onConfirm={async () => {
+          await handleSave({ preventDefault: () => {} } as React.FormEvent);
+          setConfirmSaveOpen(false);
+        }}
+      />
     </WebsiteSubShell>
   );
 }

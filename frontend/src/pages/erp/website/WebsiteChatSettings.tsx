@@ -10,6 +10,7 @@ import {
   Save,
 } from "lucide-react";
 import { getAdminAuthHeaders, getBackendUrl } from "@/lib/firebase";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { WebsiteSubShell } from "./WebsiteSubShell";
 
 export default function WebsiteChatSettings() {
@@ -22,6 +23,7 @@ export default function WebsiteChatSettings() {
     type: "success" | "error" | null;
     text: string;
   }>({ type: null, text: "" });
+  const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
 
   const endpoint = getBackendUrl("/api/admin/chat-config");
 
@@ -108,7 +110,13 @@ export default function WebsiteChatSettings() {
           <span className="text-xs font-medium">Loading chatbot settings...</span>
         </div>
       ) : (
-        <form onSubmit={handleSave} className="space-y-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setConfirmSaveOpen(true);
+          }}
+          className="space-y-4"
+        >
           {/* API Key Card */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
             <div className="flex items-center gap-2.5 border-b border-slate-100 pb-2.5">
@@ -208,6 +216,24 @@ export default function WebsiteChatSettings() {
           </button>
         </form>
       )}
+
+      <ErpConfirmModal
+        isOpen={confirmSaveOpen}
+        title="Save Chat Settings?"
+        description="This updates the VBHS AI Guide chatbot configuration and school FAQ knowledge on the server."
+        summary={apiKey ? "API key & website knowledge base will be synced" : "Website knowledge base will be synced"}
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone="save"
+        isBusy={isSaving}
+        onCancel={() => {
+          if (!isSaving) setConfirmSaveOpen(false);
+        }}
+        onConfirm={async () => {
+          await handleSave({ preventDefault: () => {} } as React.FormEvent);
+          setConfirmSaveOpen(false);
+        }}
+      />
     </WebsiteSubShell>
   );
 }

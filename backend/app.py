@@ -11,9 +11,11 @@ import hashlib
 import zipfile
 import datetime
 import threading
+import urllib.request
+import urllib.error
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
-from flask import Flask, request, jsonify, send_file, make_response
+from flask import Flask, request, jsonify, send_file, make_response, g
 from flask_cors import CORS
 
 try:
@@ -122,6 +124,8 @@ file_lock = threading.RLock()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TMP_DATA_DIR = os.path.join("/tmp", "vbhs_data")
+AUDIT_LOGS_TMP_DIR = os.path.join(TMP_DATA_DIR, "audit_logs")
+DEFAULT_SCHOOL_PHONE = "+91 8571 223047"
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 
 # ==============================================================================
@@ -691,6 +695,22 @@ def save_website_data(content):
         _write_text_safe("website_data.json", content)
 
 
+def _resolve_school_phone():
+    try:
+        raw = load_website_data()
+        if raw:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                contact = parsed.get("contact")
+                if isinstance(contact, dict) and str(contact.get("phone") or "").strip():
+                    return str(contact.get("phone")).strip()
+                if str(parsed.get("phone") or "").strip():
+                    return str(parsed.get("phone")).strip()
+    except Exception:
+        pass
+    return DEFAULT_SCHOOL_PHONE
+
+
 # --- Contact Messages Dataset ---
 
 def load_contact_messages():
@@ -1014,6 +1034,150 @@ def verify_auth_token():
     return False, "Missing or invalid authorization credentials"
 
 
+_AUDIT_SENSITIVE_KEY_RE = re.compile(
+    r"(password|token|secret|api_?key|base64|photourl|birthcertificateurl|aadhaarurl|transfercertificateurl)",
+    re.IGNORECASE,
+)
+
+
+def _actor_from_auth_result(result=None):
+    if isinstance(result, dict):
+        if result.get("role"):
+            return result
+        return {
+            "username": result.get("email") or result.get("uid") or "admin",
+            "name": result.get("name") or result.get("email") or "Website Admin",
+            "role": "principal",
+        }
+    return {"username": "principal", "name": "Principal / Admin", "role": "principal"}
+
+
+def _sanitize_audit_details(value, depth=0):
+    if depth > 4:
+        return "[truncated]"
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            key_str = str(k)
+            if _AUDIT_SENSITIVE_KEY_RE.search(key_str):
+                continue
+            out[key_str] = _sanitize_audit_details(v, depth + 1)
+        return out
+    if isinstance(value, list):
+        if len(value) > 25:
+            return [_sanitize_audit_details(x, depth + 1) for x in value[:25]] + [
+                f"...({len(value) - 25} more)"
+            ]
+        return [_sanitize_audit_details(x, depth + 1) for x in value]
+    if isinstance(value, str):
+        if value.startswith("data:") and ";base64," in value[:80]:
+            return "[omitted data-url]"
+        if len(value) > 400:
+            return value[:400] + "..."
+        return value
+    return value
+
+
+def _append_audit_log_to_github(date_str, json_line):
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if not token:
+        return
+    repo = (
+        os.environ.get("GITHUB_REPO", "jyothishy94-bot/VijayaBharathiERP").strip()
+        or "jyothishy94-bot/VijayaBharathiERP"
+    )
+    branch = os.environ.get("GITHUB_BRANCH", "main").strip() or "main"
+    api_url = f"https://api.github.com/repos/{repo}/contents/audit_logs/{date_str}.jsonl"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "VijayaBharathiERP-AuditLogger/1.0",
+        "Content-Type": "application/json",
+    }
+
+    for attempt in range(2):
+        try:
+            existing_text = ""
+            sha = None
+            get_req = urllib.request.Request(f"{api_url}?ref={branch}", headers=headers, method="GET")
+            try:
+                with urllib.request.urlopen(get_req, timeout=3.5) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    sha = payload.get("sha")
+                    raw_b64 = str(payload.get("content") or "").replace("\n", "")
+                    if raw_b64:
+                        existing_text = base64.b64decode(raw_b64).decode("utf-8", errors="replace")
+            except urllib.error.HTTPError as he:
+                if he.code != 404:
+                    return
+
+            if existing_text and not existing_text.endswith("\n"):
+                existing_text += "\n"
+            updated_text = f"{existing_text}{json_line}\n"
+            body = {
+                "message": "chore(logs): append audit log [skip ci]",
+                "content": base64.b64encode(updated_text.encode("utf-8")).decode("ascii"),
+                "branch": branch,
+            }
+            if sha:
+                body["sha"] = sha
+            put_req = urllib.request.Request(
+                api_url,
+                data=json.dumps(body).encode("utf-8"),
+                headers=headers,
+                method="PUT",
+            )
+            with urllib.request.urlopen(put_req, timeout=4.0):
+                return
+        except urllib.error.HTTPError as he:
+            if he.code == 409 and attempt == 0:
+                continue
+            return
+        except Exception:
+            return
+
+
+def _log_audit_event(action, actor=None, target="", details=None):
+    try:
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        now_ist = now_utc.astimezone(datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+        date_str = now_ist.strftime("%Y-%m-%d")
+        actor_dict = actor if isinstance(actor, dict) else {}
+        entry = {
+            "id": f"log_{now_utc.strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}",
+            "timestampUtc": now_utc.isoformat().replace("+00:00", "Z"),
+            "timestampIst": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"),
+            "actorUsername": str(actor_dict.get("username") or "system"),
+            "actorName": str(actor_dict.get("name") or actor_dict.get("username") or "System"),
+            "actorRole": str(actor_dict.get("role") or "admin"),
+            "action": str(action or "").strip(),
+            "target": str(target or "").strip(),
+            "details": _sanitize_audit_details(details) if details is not None else {},
+        }
+
+        db_client = _get_active_firestore_db()
+        if db_client is not None:
+            try:
+                db_client.collection("erp_audit_logs").document(entry["id"]).set(entry)
+            except Exception as e:
+                print(f"Warning: Firestore audit log failed: {e}")
+
+        json_line = json.dumps(entry, ensure_ascii=False)
+        with file_lock:
+            os.makedirs(TMP_DATA_DIR, exist_ok=True)
+            os.makedirs(AUDIT_LOGS_TMP_DIR, exist_ok=True)
+            for path in (
+                os.path.join(TMP_DATA_DIR, "audit_logs.jsonl"),
+                os.path.join(AUDIT_LOGS_TMP_DIR, f"{date_str}.jsonl"),
+            ):
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(json_line + "\n")
+
+        _append_audit_log_to_github(date_str, json_line)
+    except Exception as e:
+        print(f"Warning: _log_audit_event failed: {e}")
+
+
 @app.route("/api/health", methods=["GET"])
 def health_check():
     admin_password = ADMIN_PASSWORD or os.environ.get("ADMIN_PASSWORD", "").strip()
@@ -1185,7 +1349,7 @@ def submit_admission():
 
 @app.route("/api/admin/update-seats", methods=["POST"])
 def update_seats():
-    is_authorized, _ = verify_auth_token()
+    is_authorized, auth_result = verify_auth_token()
     if not is_authorized:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1218,6 +1382,12 @@ def update_seats():
 
     seats[class_name] = {"availableSeats": seats_count, "status": status}
     save_seats(seats)
+    _log_audit_event(
+        "SEAT_COUNT_UPDATE",
+        _actor_from_auth_result(auth_result),
+        target=class_name,
+        details={"availableSeats": seats_count, "status": status},
+    )
 
     return jsonify({
         "success": True,
@@ -1239,7 +1409,7 @@ def get_admissions():
 
 @app.route("/api/admin/update-admission-status", methods=["POST"])
 def update_admission_status_route():
-    is_authorized, _ = verify_auth_token()
+    is_authorized, auth_result = verify_auth_token()
     if not is_authorized:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1254,13 +1424,19 @@ def update_admission_status_route():
     if err:
         return jsonify({"error": err}), 400
     if result:
+        _log_audit_event(
+            "ADMISSION_STATUS_UPDATE",
+            _actor_from_auth_result(auth_result),
+            target=str(admission_id),
+            details={"status": new_status},
+        )
         return jsonify({"success": True, "message": f"Updated admission {admission_id} to {new_status}."})
     return jsonify({"error": "Admission record not found"}), 404
 
 
 @app.route("/api/admin/delete-admission", methods=["POST"])
 def delete_admission_route():
-    is_authorized, _ = verify_auth_token()
+    is_authorized, auth_result = verify_auth_token()
     if not is_authorized:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1271,6 +1447,11 @@ def delete_admission_route():
         return jsonify({"error": "Missing id"}), 400
 
     if delete_admission_record(admission_id):
+        _log_audit_event(
+            "ADMISSION_DELETE",
+            _actor_from_auth_result(auth_result),
+            target=str(admission_id),
+        )
         return jsonify({"success": True, "message": f"Deleted admission {admission_id}."})
     return jsonify({"error": "Admission record not found"}), 404
 
@@ -1423,6 +1604,15 @@ def chat_config():
             settings["GEMINI_API_KEY"] = str(new_api_key).strip()
             save_settings(settings)
 
+        _log_audit_event(
+            "CHAT_CONFIG_UPDATE",
+            _actor_from_auth_result(result),
+            target="chat-config",
+            details={
+                "updatedWebsiteData": new_website_data is not None,
+                "updatedApiKey": new_api_key is not None,
+            },
+        )
         return jsonify({"success": True, "message": "Chatbot configuration updated successfully."})
 
 
@@ -1579,8 +1769,28 @@ def delete_contact_message_route():
         return jsonify({"error": "Missing message id"}), 400
 
     if delete_contact_message_record(message_id):
+        _log_audit_event(
+            "MESSAGE_DELETE",
+            _actor_from_auth_result(result),
+            target=str(message_id),
+        )
         return jsonify({"success": True, "message": f"Deleted message {message_id}."})
     return jsonify({"error": "Message not found"}), 404
+
+
+@app.route("/api/site-config", methods=["GET"])
+def public_site_config():
+    settings = load_settings()
+    phone = _resolve_school_phone()
+    return _no_store_json({
+        "schoolPhone": phone,
+        "phone": phone,
+        "approvePublicGalleryPosts": settings.get("approvePublicGalleryPosts", True),
+        "admissions_open": settings.get("admissions_open", True),
+        "admissions_closed_message": settings.get(
+            "admissions_closed_message", DEFAULT_ADMISSIONS_CLOSED_MESSAGE
+        ),
+    })
 
 
 @app.route("/api/settings", methods=["GET", "PUT"])
@@ -1588,6 +1798,7 @@ def public_settings():
     if request.method == "GET":
         settings = load_settings()
         return _no_store_json({
+            "schoolPhone": _resolve_school_phone(),
             "approvePublicGalleryPosts": settings.get("approvePublicGalleryPosts", True),
             "admissions_open": settings.get("admissions_open", True),
             "admissions_closed_message": settings.get(
@@ -1595,7 +1806,7 @@ def public_settings():
             ),
         })
 
-    is_authorized, _ = verify_auth_token()
+    is_authorized, auth_result = verify_auth_token()
     if not is_authorized:
         return jsonify({"error": "Unauthorized"}), 401
 
@@ -1611,8 +1822,18 @@ def public_settings():
             settings["admissions_closed_message"] = msg or DEFAULT_ADMISSIONS_CLOSED_MESSAGE
         save_settings(settings)
 
+    _log_audit_event(
+        "APP_SETTINGS_UPDATE",
+        _actor_from_auth_result(auth_result),
+        target="settings",
+        details={
+            "approvePublicGalleryPosts": settings.get("approvePublicGalleryPosts", True),
+            "admissions_open": settings.get("admissions_open", True),
+        },
+    )
     return _no_store_json({
         "success": True,
+        "schoolPhone": _resolve_school_phone(),
         "approvePublicGalleryPosts": settings.get("approvePublicGalleryPosts", True),
         "admissions_open": settings.get("admissions_open", True),
         "admissions_closed_message": settings.get(
@@ -1649,9 +1870,19 @@ def admin_settings():
             settings["admissions_closed_message"] = msg or DEFAULT_ADMISSIONS_CLOSED_MESSAGE
         save_settings(settings)
 
+    _log_audit_event(
+        "APP_SETTINGS_UPDATE",
+        _actor_from_auth_result(result),
+        target="admin/settings",
+        details={
+            "approvePublicGalleryPosts": settings.get("approvePublicGalleryPosts", True),
+            "admissions_open": settings.get("admissions_open", True),
+        },
+    )
     return _no_store_json({
         "success": True,
         "message": "App settings updated successfully.",
+        "schoolPhone": _resolve_school_phone(),
         "approvePublicGalleryPosts": settings.get("approvePublicGalleryPosts", True),
         "admissions_open": settings.get("admissions_open", True),
         "admissions_closed_message": settings.get(
@@ -1667,7 +1898,7 @@ def iit_seats_settings():
         return _no_store_json(settings.get("iit_seats", DEFAULT_IIT_SEATS))
 
     elif request.method == "PUT":
-        is_authorized, _ = verify_auth_token()
+        is_authorized, auth_result = verify_auth_token()
         if not is_authorized:
             return jsonify({"error": "Unauthorized"}), 401
 
@@ -1694,6 +1925,12 @@ def iit_seats_settings():
                     return jsonify({"error": "Invalid allocated value"}), 400
 
             save_settings(settings)
+            _log_audit_event(
+                "IIT_SEAT_COUNT_UPDATE",
+                _actor_from_auth_result(auth_result),
+                target=str(class_name),
+                details={"total": class_iit["total"], "allocated": class_iit["allocated"]},
+            )
             return jsonify({
                 "success": True,
                 "className": class_name,
@@ -1757,7 +1994,7 @@ def _memory_sort_key(memory):
     return (0, "", str(memory.get("id") or ""))
 
 
-def _handle_update_memory_status(memory_id, raw_status):
+def _handle_update_memory_status(memory_id, raw_status, actor=None):
     new_status = str(raw_status or "").strip().lower()
     if new_status not in ("pending", "approved", "declined", "rejected"):
         return _no_store_json(
@@ -1766,6 +2003,12 @@ def _handle_update_memory_status(memory_id, raw_status):
         )
 
     if update_gallery_memory_status_record(memory_id, new_status):
+        _log_audit_event(
+            "GALLERY_STATUS_UPDATE",
+            actor,
+            target=str(memory_id),
+            details={"status": new_status},
+        )
         return _no_store_json({
             "success": True,
             "id": memory_id,
@@ -1775,8 +2018,13 @@ def _handle_update_memory_status(memory_id, raw_status):
     return _no_store_json({"error": "Memory not found"}, 404)
 
 
-def _handle_delete_memory(memory_id):
+def _handle_delete_memory(memory_id, actor=None):
     if delete_gallery_memory_record(memory_id):
+        _log_audit_event(
+            "GALLERY_DELETE",
+            actor,
+            target=str(memory_id),
+        )
         return _no_store_json({
             "success": True,
             "id": memory_id,
@@ -1892,7 +2140,7 @@ def update_memory_status(memory_id):
         data = request.json or {}
         if not data.get("status"):
             return _no_store_json({"error": "Status is required"}, 400)
-        return _handle_update_memory_status(memory_id, data.get("status"))
+        return _handle_update_memory_status(memory_id, data.get("status"), _actor_from_auth_result(result))
     except Exception as e:
         return _no_store_json({"error": str(e)}, 500)
 
@@ -1908,7 +2156,7 @@ def admin_update_gallery_memory_status():
         memory_id = str(data.get("id") or "").strip()
         if not memory_id or not data.get("status"):
             return _no_store_json({"error": "Both id and status are required"}, 400)
-        return _handle_update_memory_status(memory_id, data.get("status"))
+        return _handle_update_memory_status(memory_id, data.get("status"), _actor_from_auth_result(result))
     except Exception as e:
         return _no_store_json({"error": str(e)}, 500)
 
@@ -1921,7 +2169,7 @@ def delete_memory(memory_id):
         return _no_store_json({"error": f"Unauthorized: {result}"}, 401)
 
     try:
-        return _handle_delete_memory(memory_id)
+        return _handle_delete_memory(memory_id, _actor_from_auth_result(result))
     except Exception as e:
         return _no_store_json({"error": str(e)}, 500)
 
@@ -1937,17 +2185,19 @@ def admin_delete_gallery_memory():
         memory_id = str(data.get("id") or "").strip()
         if not memory_id:
             return _no_store_json({"error": "Memory id is required"}, 400)
-        return _handle_delete_memory(memory_id)
+        return _handle_delete_memory(memory_id, _actor_from_auth_result(result))
     except Exception as e:
         return _no_store_json({"error": str(e)}, 500)
 
 
 def _verify_notice_staff_auth():
-    is_authorized, _ = verify_auth_token()
+    is_authorized, auth_result = verify_auth_token()
     if is_authorized:
-        return True
+        return True, _actor_from_auth_result(auth_result)
     erp_user = verify_erp_token()
-    return bool(erp_user and erp_user.get("role") in ("principal", "teacher"))
+    if erp_user and erp_user.get("role") in ("principal", "teacher"):
+        return True, erp_user
+    return False, None
 
 
 @app.route("/api/notices", methods=["GET", "POST"])
@@ -1956,7 +2206,16 @@ def notices_collection():
         notices = load_notices()
         return _no_store_json(notices)
 
-    if not _verify_notice_staff_auth():
+    ok, actor = _verify_notice_staff_auth()
+    if not ok:
+        if getattr(g, "_erp_deactivated", False):
+            return _no_store_json(
+                {
+                    "error": "Your teacher account has been deactivated by the Principal.",
+                    "code": "ACCOUNT_DEACTIVATED",
+                },
+                status=403,
+            )
         return jsonify({"error": "Unauthorized"}), 401
 
     data = request.json or {}
@@ -1983,12 +2242,27 @@ def notices_collection():
         "createdAt": now_utc.isoformat().replace("+00:00", "Z"),
     }
     saved = add_notice_record(new_notice)
+    _log_audit_event(
+        "NOTICE_CREATE",
+        actor,
+        target=str((saved or {}).get("id") or new_notice["id"]),
+        details={"category": category, "title": title, "date": date_val},
+    )
     return _no_store_json({"success": True, "notice": saved}, 201)
 
 
 @app.route("/api/notices/<string:notice_id>", methods=["PUT", "DELETE"])
 def notice_item(notice_id):
-    if not _verify_notice_staff_auth():
+    ok, actor = _verify_notice_staff_auth()
+    if not ok:
+        if getattr(g, "_erp_deactivated", False):
+            return _no_store_json(
+                {
+                    "error": "Your teacher account has been deactivated by the Principal.",
+                    "code": "ACCOUNT_DEACTIVATED",
+                },
+                status=403,
+            )
         return jsonify({"error": "Unauthorized"}), 401
 
     if request.method == "PUT":
@@ -2015,9 +2289,16 @@ def notice_item(notice_id):
         updated = update_notice_record(notice_id, updates)
         if not updated:
             return jsonify({"error": "Notice not found"}), 404
+        _log_audit_event(
+            "NOTICE_UPDATE",
+            actor,
+            target=str(notice_id),
+            details=updates,
+        )
         return _no_store_json({"success": True, "notice": updated})
 
     if delete_notice_record(notice_id):
+        _log_audit_event("NOTICE_DELETE", actor, target=str(notice_id))
         return _no_store_json({"success": True, "message": f"Deleted notice {notice_id}."})
     return jsonify({"error": "Notice not found"}), 404
 
@@ -2030,6 +2311,7 @@ ERP_STUDENTS_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_students.json")
 ERP_ATTENDANCE_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_attendance.json")
 ERP_FEES_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_fees.json")
 ERP_EXAMS_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_exams.json")
+ERP_DRAFTS_TMP_FILE = os.path.join(TMP_DATA_DIR, "erp_drafts.json")
 ERP_GRADE_ORDER = {grade: idx for idx, grade in enumerate(VALID_CLASSES)}
 ERP_CLASS_ALIASES = {grade.lower(): grade for grade in VALID_CLASSES}
 for _idx in range(1, 11):
@@ -2396,7 +2678,7 @@ def _sign_erp_token(user_payload):
     return f"{encoded}.{_b64url_encode(sig)}"
 
 
-def verify_erp_token():
+def _decode_erp_token_raw():
     token = (request.headers.get("X-ERP-Token") or "").strip()
     if not token:
         auth_header = (request.headers.get("Authorization") or "").strip()
@@ -2420,17 +2702,66 @@ def verify_erp_token():
         payload = json.loads(_b64url_decode(encoded).decode("utf-8"))
         if int(payload.get("exp", 0)) < int(time.time()):
             return None
-        return {
-            "username": payload.get("username", ""),
-            "role": payload.get("role", ""),
-            "name": payload.get("name", ""),
-            "title": payload.get("title", ""),
-            "assignedGrade": payload.get("assignedGrade", ""),
-            "assignedSection": payload.get("assignedSection", ""),
-            "admissionNo": payload.get("admissionNo", ""),
-        }
+        return payload
     except Exception:
         return None
+
+
+def verify_erp_token():
+    try:
+        g._erp_deactivated = False
+    except RuntimeError:
+        pass
+    payload = _decode_erp_token_raw()
+    if not payload:
+        return None
+    role = payload.get("role", "")
+    if role == "teacher":
+        teacher_rec = _get_teacher(payload.get("username", ""))
+        if not teacher_rec or str(teacher_rec.get("status") or "Active").strip().lower() != "active":
+            try:
+                g._erp_deactivated = True
+            except RuntimeError:
+                pass
+            return None
+        live_grade = _parse_teacher_grade_scope(teacher_rec.get("assignedGrade"))
+        live_section = _parse_teacher_section_scope(teacher_rec.get("assignedSection"))
+        return {
+            "username": str(teacher_rec.get("username") or payload.get("username", "")),
+            "role": "teacher",
+            "name": str(teacher_rec.get("name") or payload.get("name", "")),
+            "title": str(teacher_rec.get("title") or payload.get("title", "")),
+            "assignedGrade": live_grade,
+            "assignedSection": live_section,
+            "admissionNo": "",
+        }
+    return {
+        "username": payload.get("username", ""),
+        "role": role,
+        "name": payload.get("name", ""),
+        "title": payload.get("title", ""),
+        "assignedGrade": payload.get("assignedGrade", ""),
+        "assignedSection": payload.get("assignedSection", ""),
+        "admissionNo": payload.get("admissionNo", ""),
+    }
+
+
+@app.before_request
+def _check_erp_teacher_active_hook():
+    if request.method == "OPTIONS":
+        return None
+    path = request.path or ""
+    if path.startswith("/api/erp/") and path not in ("/api/erp/login", "/api/erp/logout"):
+        verify_erp_token()
+        if getattr(g, "_erp_deactivated", False):
+            return _no_store_json(
+                {
+                    "error": "Your teacher account has been deactivated by the Principal.",
+                    "code": "ACCOUNT_DEACTIVATED",
+                },
+                status=403,
+            )
+    return None
 
 
 def _check_teacher_class_access(user, grade, section):
@@ -2439,9 +2770,12 @@ def _check_teacher_class_access(user, grade, section):
     t_grade = str(user.get("assignedGrade") or "").strip()
     t_section = str(user.get("assignedSection") or "").strip().upper()
     if not t_grade or not t_section:
-        return ({"error": "No class and section assigned to this teacher account. Contact Principal."}, 403)
-    if str(grade or "").strip() != t_grade or str(section or "").strip().upper() != t_section:
-        return ({"error": f"Access denied. You are only allowed to access {t_grade} - Section {t_section}."}, 403)
+        return ({"error": "No class/section scope assigned to this teacher account. Contact Principal."}, 403)
+    grade_ok = (t_grade.upper() == "ALL") or (str(grade or "").strip() == t_grade)
+    section_ok = (t_section == "ALL") or (str(section or "").strip().upper() == t_section)
+    if not (grade_ok and section_ok):
+        scope_label = f"{'All Classes' if t_grade.upper() == 'ALL' else t_grade} - {'All Sections' if t_section == 'ALL' else 'Section ' + t_section}"
+        return ({"error": f"Access denied. Your account is limited to {scope_label}."}, 403)
     return None
 
 
@@ -2453,12 +2787,38 @@ def _parse_required_teacher_section(raw_section):
     return ""
 
 
+def _parse_teacher_grade_scope(raw_grade):
+    cleaned = str(raw_grade or "").strip()
+    if not cleaned:
+        return ""
+    if cleaned.upper() in ("ALL", "ALL CLASSES"):
+        return "ALL"
+    return _normalize_erp_grade(cleaned)
+
+
+def _parse_teacher_section_scope(raw_section):
+    cleaned = str(raw_section or "").strip().upper()
+    if not cleaned:
+        return ""
+    if cleaned in ("ALL", "ALL SECTIONS"):
+        return "ALL"
+    return _parse_required_teacher_section(cleaned)
+
+
 def _resolve_grade_section_for_user(user, raw_grade, raw_section, default_grade="Class 9", default_section="A"):
     if user.get("role") == "teacher":
-        g_in = raw_grade if (raw_grade is not None and str(raw_grade).strip()) else user.get("assignedGrade")
-        s_in = raw_section if (raw_section is not None and str(raw_section).strip()) else user.get("assignedSection")
-        grade = _normalize_erp_grade(g_in) or str(g_in or "").strip()
-        section = _normalize_erp_section(s_in) if str(s_in or "").strip() else ""
+        t_grade = str(user.get("assignedGrade") or "").strip()
+        t_section = str(user.get("assignedSection") or "").strip().upper()
+        has_g = raw_grade is not None and str(raw_grade).strip() != ""
+        has_s = raw_section is not None and str(raw_section).strip() != ""
+        if has_g:
+            grade = _normalize_erp_grade(raw_grade) or str(raw_grade).strip()
+        else:
+            grade = default_grade if t_grade.upper() == "ALL" else t_grade
+        if has_s:
+            section = _normalize_erp_section(raw_section)
+        else:
+            section = default_section if t_section == "ALL" else t_section
         access_err = _check_teacher_class_access(user, grade, section)
         return grade, section, access_err
     grade = _normalize_erp_grade(raw_grade or default_grade)
@@ -2480,6 +2840,43 @@ def _verify_student_class_scope(user, student, grade, section):
         status = 403 if user.get("role") == "teacher" else 400
         return ({"error": f"Student {adm} belongs to {stu_grade} - Section {stu_section}, not {grade} - Section {section}."}, status)
     return None
+
+
+def _get_teacher(username):
+    clean_username = str(username or "").strip().lower()
+    if not clean_username:
+        return None
+    doc_id = _safe_erp_doc_id(clean_username)
+    db_client = _get_active_firestore_db()
+    if db_client is not None:
+        try:
+            snap = db_client.collection("erp_teachers").document(doc_id).get()
+            if snap.exists:
+                item = snap.to_dict() or {}
+                item.setdefault("id", snap.id)
+                return item
+        except Exception:
+            pass
+    try:
+        teachers = _get_all_teachers()
+        return next(
+            (t for t in teachers if str(t.get("username") or "").strip().lower() == clean_username),
+            None,
+        )
+    except Exception:
+        return None
+
+
+def _draft_doc_id(username, module, scope_key):
+    return _safe_erp_doc_id(f"{str(username or '').strip().lower()}__{module}__{scope_key}")
+
+
+def _clear_erp_draft(username, module, scope_key):
+    try:
+        doc_id = _draft_doc_id(username, module, scope_key)
+        _delete_erp_doc("erp_drafts", ERP_DRAFTS_TMP_FILE, doc_id)
+    except Exception:
+        pass
 
 
 def _get_all_teachers():
@@ -2549,6 +2946,7 @@ def erp_login():
             "admissionNo": student["admissionNo"],
         }
         token = _sign_erp_token(user_payload)
+        _log_audit_event("LOGIN", user_payload, target=student["admissionNo"], details={"loginType": "parent"})
         return _no_store_json({"success": True, "token": token, "user": user_payload})
 
     if login_type == "staff":
@@ -2579,6 +2977,7 @@ def erp_login():
                 "admissionNo": "",
             }
             token = _sign_erp_token(user_payload)
+            _log_audit_event("LOGIN", user_payload, target=principal_username, details={"loginType": "staff"})
             return _no_store_json({"success": True, "token": token, "user": user_payload})
 
         try:
@@ -2601,16 +3000,8 @@ def erp_login():
         if not valid_teacher:
             return jsonify({"error": "Invalid Staff ID or password."}), 401
 
-        assigned_grade = (
-            _normalize_erp_grade(teacher_entry.get("assignedGrade"))
-            if teacher_entry.get("assignedGrade")
-            else ""
-        )
-        assigned_section = (
-            _normalize_erp_section(teacher_entry.get("assignedSection"))
-            if teacher_entry.get("assignedSection")
-            else ""
-        )
+        assigned_grade = _parse_teacher_grade_scope(teacher_entry.get("assignedGrade"))
+        assigned_section = _parse_teacher_section_scope(teacher_entry.get("assignedSection"))
 
         user_payload = {
             "username": username,
@@ -2622,9 +3013,76 @@ def erp_login():
             "admissionNo": "",
         }
         token = _sign_erp_token(user_payload)
+        _log_audit_event(
+            "LOGIN",
+            user_payload,
+            target=username,
+            details={"loginType": "staff", "assignedGrade": assigned_grade, "assignedSection": assigned_section},
+        )
         return _no_store_json({"success": True, "token": token, "user": user_payload})
 
     return jsonify({"error": "Invalid loginType. Expected 'parent' or 'staff'."}), 400
+
+
+@app.route("/api/erp/logout", methods=["POST"])
+def erp_logout_route():
+    payload = _decode_erp_token_raw()
+    if payload:
+        _log_audit_event(
+            "LOGOUT",
+            payload,
+            target=str(payload.get("username") or ""),
+        )
+    return _no_store_json({"ok": True})
+
+
+@app.route("/api/erp/drafts", methods=["GET", "PUT"])
+def erp_drafts_route():
+    user = verify_erp_token()
+    if not user:
+        return jsonify({"error": "Unauthorized"}), 401
+    if user.get("role") not in ("principal", "teacher"):
+        return jsonify({"error": "Forbidden"}), 403
+
+    username = str(user.get("username") or "").strip().lower()
+    if request.method == "GET":
+        module = str(request.args.get("module") or "").strip().lower()
+        scope_key = str(request.args.get("scopeKey") or "").strip()
+        if not module or not scope_key:
+            return jsonify({"error": "module and scopeKey are required."}), 400
+        doc_id = _draft_doc_id(username, module, scope_key)
+        db_client = _get_active_firestore_db()
+        if db_client is not None:
+            try:
+                snap = db_client.collection("erp_drafts").document(doc_id).get()
+                return _no_store_json({"draft": snap.to_dict() if snap.exists else None})
+            except Exception as e:
+                return jsonify({"error": str(e)}), 500
+        drafts = _read_erp_tmp_json(ERP_DRAFTS_TMP_FILE, [])
+        match = next((d for d in drafts if d.get("id") == doc_id), None)
+        return _no_store_json({"draft": match})
+
+    data = request.get_json(silent=True) or {}
+    module = str(data.get("module") or "").strip().lower()
+    scope_key = str(data.get("scopeKey") or "").strip()
+    draft_data = data.get("data")
+    if module not in ("attendance", "marks") or not scope_key:
+        return jsonify({"error": "Valid module ('attendance' or 'marks') and scopeKey are required."}), 400
+    doc_id = _draft_doc_id(username, module, scope_key)
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    record = {
+        "id": doc_id,
+        "username": username,
+        "module": module,
+        "scopeKey": scope_key,
+        "data": draft_data if isinstance(draft_data, dict) else {},
+        "updatedAt": now_iso,
+    }
+    try:
+        saved = _save_erp_doc("erp_drafts", ERP_DRAFTS_TMP_FILE, doc_id, record)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+    return _no_store_json({"ok": True, "draft": saved})
 
 
 @app.route("/api/erp/me", methods=["GET"])
@@ -2715,12 +3173,12 @@ def erp_teachers_collection_route():
     if any(str(t.get("username") or "").strip().lower() == username for t in teachers):
         return jsonify({"error": f"Teacher Login ID '{username}' already exists."}), 409
 
-    assigned_grade = _normalize_erp_grade(raw_grade)
+    assigned_grade = _parse_teacher_grade_scope(raw_grade)
     if not raw_grade or not assigned_grade:
-        return jsonify({"error": "Assigned Class (assignedGrade) is required and must be a valid class."}), 400
-    assigned_section = _parse_required_teacher_section(raw_section)
+        return jsonify({"error": "Assigned Class (assignedGrade) is required ('ALL' or a valid class)."}), 400
+    assigned_section = _parse_teacher_section_scope(raw_section)
     if not raw_section or not assigned_section:
-        return jsonify({"error": "Assigned Section (assignedSection) is required (A, B, C, or D)."}), 400
+        return jsonify({"error": "Assigned Section (assignedSection) is required ('ALL', A, B, C, or D)."}), 400
 
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     record = {
@@ -2740,6 +3198,12 @@ def erp_teachers_collection_route():
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
 
+    _log_audit_event(
+        "TEACHER_CREATE",
+        user,
+        target=username,
+        details={"name": name, "assignedGrade": assigned_grade, "assignedSection": assigned_section, "status": status},
+    )
     return _no_store_json({"success": True, "teacher": _format_teacher_record(saved)}, status=201)
 
 
@@ -2774,10 +3238,17 @@ def erp_teacher_detail_route(username):
             _delete_teacher(target_username)
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 500
+        _log_audit_event(
+            "TEACHER_DELETE",
+            user,
+            target=target_username,
+            details={"name": existing.get("name", "")},
+        )
         return _no_store_json({"success": True, "deleted": True})
 
     data = request.get_json(silent=True) or {}
     updated = dict(existing)
+    password_changed = False
 
     if "name" in data:
         new_name = str(data.get("name") or "").strip()
@@ -2792,32 +3263,35 @@ def erp_teacher_detail_route(username):
         new_pw = str(data.get("password") or "").strip()
         if new_pw:
             updated["password"] = new_pw
+            password_changed = True
 
     if "assignedGrade" in data:
         raw_grade = str(data.get("assignedGrade") or "").strip()
-        norm_g = _normalize_erp_grade(raw_grade)
+        norm_g = _parse_teacher_grade_scope(raw_grade)
         if not raw_grade or not norm_g:
-            return jsonify({"error": "Assigned Class (assignedGrade) is required and must be a valid class."}), 400
+            return jsonify({"error": "Assigned Class (assignedGrade) is required ('ALL' or a valid class)."}), 400
         updated["assignedGrade"] = norm_g
 
     if "assignedSection" in data:
         raw_sec = str(data.get("assignedSection") or "").strip()
-        norm_s = _parse_required_teacher_section(raw_sec)
+        norm_s = _parse_teacher_section_scope(raw_sec)
         if not raw_sec or not norm_s:
-            return jsonify({"error": "Assigned Section (assignedSection) is required (A, B, C, or D)."}), 400
+            return jsonify({"error": "Assigned Section (assignedSection) is required ('ALL', A, B, C, or D)."}), 400
         updated["assignedSection"] = norm_s
 
-    final_grade = _normalize_erp_grade(updated.get("assignedGrade"))
-    final_section = _parse_required_teacher_section(updated.get("assignedSection"))
+    final_grade = _parse_teacher_grade_scope(updated.get("assignedGrade"))
+    final_section = _parse_teacher_section_scope(updated.get("assignedSection"))
     if not final_grade or not final_section:
         return jsonify({"error": "Both Assigned Class and Assigned Section are required for teacher accounts."}), 400
     updated["assignedGrade"] = final_grade
     updated["assignedSection"] = final_section
 
+    prev_status = "Inactive" if str(existing.get("status") or "Active").strip().lower() == "inactive" else "Active"
     if "status" in data:
         updated["status"] = (
             "Inactive" if str(data.get("status") or "").strip().lower() == "inactive" else "Active"
         )
+    new_status = "Inactive" if str(updated.get("status") or "Active").strip().lower() == "inactive" else "Active"
 
     updated["username"] = target_username
     updated["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
@@ -2826,6 +3300,25 @@ def erp_teacher_detail_route(username):
         saved = _save_teacher(target_username, updated)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
+
+    audit_details = {
+        "name": updated.get("name", ""),
+        "assignedGrade": final_grade,
+        "assignedSection": final_section,
+        "status": new_status,
+        "passwordChanged": password_changed,
+    }
+    if prev_status != new_status:
+        _log_audit_event(
+            "TEACHER_ACTIVATE" if new_status == "Active" else "TEACHER_DEACTIVATE",
+            user,
+            target=target_username,
+            details=audit_details,
+        )
+    elif password_changed:
+        _log_audit_event("TEACHER_PASSWORD_RESET", user, target=target_username, details=audit_details)
+    else:
+        _log_audit_event("TEACHER_UPDATE", user, target=target_username, details=audit_details)
 
     return _no_store_json({"success": True, "teacher": _format_teacher_record(saved)})
 
@@ -2862,24 +3355,28 @@ def erp_students_route():
         if user.get("role") == "teacher":
             t_grade = str(user.get("assignedGrade") or "").strip()
             t_section = str(user.get("assignedSection") or "").strip().upper()
-            req_grade = (
-                (_normalize_erp_grade(grade_filter) or grade_filter)
-                if (grade_filter and grade_filter.lower() != "all")
-                else t_grade
+            has_req_grade = bool(grade_filter and grade_filter.lower() != "all")
+            has_req_section = bool(section_filter and section_filter.upper() != "ALL")
+            req_grade = (_normalize_erp_grade(grade_filter) or grade_filter) if has_req_grade else (
+                "" if t_grade.upper() == "ALL" else t_grade
             )
-            req_section = (
-                _normalize_erp_section(section_filter)
-                if (section_filter and section_filter != "ALL")
-                else t_section
+            req_section = _normalize_erp_section(section_filter) if has_req_section else (
+                "" if t_section == "ALL" else t_section
             )
-            access_err = _check_teacher_class_access(user, req_grade, req_section)
+            access_err = _check_teacher_class_access(
+                user,
+                req_grade or ("Class 9" if t_grade.upper() == "ALL" else t_grade),
+                req_section or ("A" if t_section == "ALL" else t_section),
+            )
             if access_err:
                 return jsonify(access_err[0]), access_err[1]
-            grade_filter = t_grade
-            section_filter = t_section
+            grade_filter = req_grade
+            section_filter = req_section
 
         filtered = []
         for stu in students:
+            if user.get("role") == "teacher" and _check_teacher_class_access(user, stu.get("grade"), stu.get("section")):
+                continue
             if grade_filter and grade_filter != "All" and stu.get("grade") != grade_filter:
                 continue
             if section_filter and section_filter != "ALL" and str(stu.get("section") or "").upper() != section_filter:
@@ -2954,6 +3451,12 @@ def erp_students_route():
         saved = _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id, new_student)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
+    _log_audit_event(
+        "STUDENT_CREATE",
+        user,
+        target=admission_no,
+        details={"studentName": student_name, "grade": grade, "section": section},
+    )
     return _no_store_json({"ok": True, "success": True, "student": saved, "storage": storage_mode}, status=201)
 
 
@@ -3041,6 +3544,12 @@ def erp_student_detail_route(admission_no):
             saved = _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id, updated)
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 500
+        _log_audit_event(
+            "STUDENT_UPDATE",
+            user,
+            target=existing["admissionNo"],
+            details={"studentName": updated.get("studentName"), "grade": updated.get("grade"), "section": updated.get("section")},
+        )
         return _no_store_json({"ok": True, "success": True, "student": saved, "storage": storage_mode})
 
     # DELETE: Principal only
@@ -3053,6 +3562,12 @@ def erp_student_detail_route(admission_no):
             _delete_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id)
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 500
+        _log_audit_event(
+            "STUDENT_DELETE",
+            user,
+            target=existing["admissionNo"],
+            details={"hardDelete": True, "studentName": existing.get("studentName")},
+        )
         return _no_store_json({"ok": True, "success": True, "deleted": True, "admissionNo": existing["admissionNo"], "storage": storage_mode})
 
     updated = dict(existing)
@@ -3063,6 +3578,12 @@ def erp_student_detail_route(admission_no):
         saved = _save_erp_doc("erp_students", ERP_STUDENTS_TMP_FILE, doc_id, updated)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
+    _log_audit_event(
+        "STUDENT_DELETE",
+        user,
+        target=existing["admissionNo"],
+        details={"hardDelete": False, "newStatus": updated["status"], "studentName": existing.get("studentName")},
+    )
     return _no_store_json({"ok": True, "success": True, "student": saved, "storage": storage_mode})
 
 
@@ -3609,6 +4130,12 @@ def erp_students_import_file():
         result = _process_bulk_student_rows(rows, user)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
+    _log_audit_event(
+        "STUDENT_IMPORT",
+        user,
+        target=filename or "import-file",
+        details={"imported": result.get("imported"), "updated": result.get("updated"), "skipped": result.get("skipped")},
+    )
     return _no_store_json(result)
 
 
@@ -3633,6 +4160,12 @@ def erp_students_bulk():
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
 
+    _log_audit_event(
+        "STUDENT_IMPORT",
+        user,
+        target="bulk-csv",
+        details={"imported": result.get("imported"), "updated": result.get("updated"), "skipped": result.get("skipped")},
+    )
     return _no_store_json(result)
 
 
@@ -3692,6 +4225,12 @@ def erp_sync_approved_admissions():
     if to_persist:
         _batch_save_erp_docs("erp_students", ERP_STUDENTS_TMP_FILE, to_persist)
 
+    _log_audit_event(
+        "STUDENT_IMPORT",
+        user,
+        target="sync-admissions",
+        details={"synced": synced, "skipped": skipped},
+    )
     return _no_store_json({"success": True, "synced": synced, "skipped": skipped})
 
 
@@ -3883,6 +4422,7 @@ def erp_attendance_route():
             "lockedForTeacher": bool(day_info["alreadyMarked"]),
             "markedByName": day_info["markedByName"],
             "updatedAt": day_info["updatedAt"],
+            "schoolPhone": _resolve_school_phone(),
             "students": students_out,
         })
 
@@ -3951,6 +4491,13 @@ def erp_attendance_route():
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 500
 
+        _clear_erp_draft(user.get("username"), "attendance", f"{grade}__{section}__{date_str}")
+        _log_audit_event(
+            "HOLIDAY_SAVE",
+            user,
+            target=f"{grade} - Sec {section} ({date_str})",
+            details={"holidayReason": holiday_reason, "classesUpdated": len(docs_to_save)},
+        )
         return _no_store_json({
             "ok": True,
             "dayType": "holiday",
@@ -3994,6 +4541,13 @@ def erp_attendance_route():
     present_count = sum(1 for v in normalized_records.values() if v == "Present")
     absent_count = sum(1 for v in normalized_records.values() if v == "Absent")
 
+    _clear_erp_draft(user.get("username"), "attendance", f"{grade}__{section}__{date_str}")
+    _log_audit_event(
+        "ATTENDANCE_SAVE",
+        user,
+        target=f"{grade} - Sec {section} ({date_str})",
+        details={"total": len(normalized_records), "present": present_count, "absent": absent_count},
+    )
     return _no_store_json({
         "ok": True,
         "dayType": "working",
@@ -4304,15 +4858,19 @@ def erp_fees_collection_route():
     if role == "teacher":
         t_grade = str(user.get("assignedGrade") or "").strip()
         t_section = str(user.get("assignedSection") or "").strip().upper()
+        has_req_grade = bool(grade_filter and grade_filter.lower() != "all")
+        has_req_section = bool(section_filter and section_filter.upper() != "ALL")
+        req_grade = grade_filter if has_req_grade else ("" if t_grade.upper() == "ALL" else t_grade)
+        req_section = section_filter if has_req_section else ("" if t_section == "ALL" else t_section)
         access_err = _check_teacher_class_access(
             user,
-            grade_filter or t_grade,
-            section_filter or t_section,
+            req_grade or ("Class 9" if t_grade.upper() == "ALL" else t_grade),
+            req_section or ("A" if t_section == "ALL" else t_section),
         )
         if access_err:
             return jsonify(access_err[0]), access_err[1]
-        grade_filter = t_grade
-        section_filter = t_section
+        grade_filter = req_grade
+        section_filter = req_section
 
     student_ledgers = []
     total_expected = 0.0
@@ -4321,6 +4879,8 @@ def erp_fees_collection_route():
 
     for stu in students:
         if stu.get("status", "Active") != "Active":
+            continue
+        if role == "teacher" and _check_teacher_class_access(user, stu.get("grade"), stu.get("section")):
             continue
         if grade_filter and stu.get("grade") != grade_filter:
             continue
@@ -4430,6 +4990,18 @@ def erp_fees_structure_route():
             _batch_save_erp_docs("erp_fees", ERP_FEES_TMP_FILE, to_save)
         except RuntimeError as e:
             return jsonify({"error": str(e)}), 500
+        _log_audit_event(
+            "FEE_STRUCTURE_UPDATE",
+            user,
+            target=f"{data.get('grade', '')} {data.get('section', '')}".strip() if apply_to_class else str(data.get("admissionNo") or ""),
+            details={
+                "applyToClass": apply_to_class,
+                "updatedCount": len(to_save),
+                "totalFee": total_fee,
+                "iitFee": iit_fee,
+                "concession": concession,
+            },
+        )
 
     return _no_store_json({"ok": True, "updatedCount": len(to_save)})
 
@@ -4520,6 +5092,18 @@ def erp_fees_payment_route():
         return jsonify({"error": str(e)}), 500
 
     ledger = _build_student_fee_view(student, saved_doc)
+    _log_audit_event(
+        "FEE_COLLECT",
+        user,
+        target=adm_no,
+        details={
+            "receiptNo": receipt_no,
+            "amount": amount,
+            "feeHead": fee_head,
+            "paymentMode": payment_mode,
+            "date": pay_date,
+        },
+    )
     return _no_store_json({"ok": True, "payment": payment, "ledger": ledger}, status=201)
 
 
@@ -4635,6 +5219,12 @@ def erp_fees_payment_item_route(admission_no, receipt_no):
         return jsonify({"error": str(e)}), 500
 
     ledger = _build_student_fee_view(student, saved_doc)
+    _log_audit_event(
+        "FEE_RECEIPT_DELETE" if request.method == "DELETE" else "FEE_RECEIPT_EDIT",
+        user,
+        target=f"{adm_no}/{target_rcp}",
+        details=updated_payment if updated_payment is not None else {"receiptNo": target_rcp},
+    )
     payload = {"ok": True, "ledger": ledger}
     if updated_payment is not None:
         payload["payment"] = updated_payment
@@ -4861,6 +5451,15 @@ def _canonical_exam_name(raw_exam):
     return cleaned
 
 
+def _validate_mark_range(label, val, max_val):
+    if val < 0:
+        return f"{label} cannot be less than 0."
+    if val > max_val:
+        max_str = str(int(max_val)) if float(max_val).is_integer() else str(max_val)
+        return f"{label} cannot exceed {max_str}."
+    return None
+
+
 @app.route("/api/erp/exams/marks", methods=["GET", "POST"])
 def erp_exams_marks_route():
     user = verify_erp_token()
@@ -5010,14 +5609,12 @@ def erp_exams_marks_route():
                 internal_val = round(float(0.0 if int_blank else raw_internal_score), 1)
             except (TypeError, ValueError):
                 return jsonify({"error": f"Invalid exam/internal marks for {adm_no}."}), 400
-            if exam_val < 0 or exam_val > exam_max:
-                return jsonify({
-                    "error": f"Exam marks for {adm_no} ({exam_val}) must be between 0 and {exam_max}."
-                }), 400
-            if internal_val < 0 or internal_val > internal_max:
-                return jsonify({
-                    "error": f"Internal marks for {adm_no} ({internal_val}) must be between 0 and {internal_max}."
-                }), 400
+            err_exam = _validate_mark_range(f"{subject} Exam marks for {adm_no}", exam_val, exam_max)
+            if err_exam:
+                return jsonify({"error": err_exam}), 400
+            err_int = _validate_mark_range(f"{subject} Internal marks for {adm_no}", internal_val, internal_max)
+            if err_int:
+                return jsonify({"error": err_int}), 400
             total_val = round(exam_val + internal_val, 1)
             normalized_marks[adm_no] = {
                 "examScore": exam_val,
@@ -5035,10 +5632,9 @@ def erp_exams_marks_route():
                 score_val = round(float(raw_score), 1)
             except (TypeError, ValueError):
                 return jsonify({"error": f"Invalid score for {adm_no}: {raw_score}"}), 400
-            if score_val < 0 or score_val > total_max:
-                return jsonify({
-                    "error": f"Score for {adm_no} ({score_val}) must be between 0 and {total_max}."
-                }), 400
+            err_score = _validate_mark_range(f"{subject} marks for {adm_no}", score_val, total_max)
+            if err_score:
+                return jsonify({"error": err_score}), 400
             normalized_marks[adm_no] = {
                 "examScore": score_val,
                 "internalScore": 0.0,
@@ -5088,6 +5684,12 @@ def erp_exams_marks_route():
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
 
+    _log_audit_event(
+        "MARKS_SAVE",
+        user,
+        target=f"{exam_name} / {grade} - Sec {section} / {subject}",
+        details={"savedCount": len(normalized_marks)},
+    )
     return _no_store_json({"ok": True, "savedCount": len(normalized_marks)})
 
 
@@ -5278,14 +5880,12 @@ def erp_exams_student_marks_route():
                     internal_val = round(float(0.0 if int_blank else raw_internal_score), 1)
                 except (TypeError, ValueError):
                     return jsonify({"error": f"Invalid exam/internal marks for {subject}."}), 400
-                if exam_val < 0 or exam_val > exam_max:
-                    return jsonify({
-                        "error": f"{subject} Exam marks ({exam_val}) must be between 0 and {exam_max}."
-                    }), 400
-                if internal_val < 0 or internal_val > internal_max:
-                    return jsonify({
-                        "error": f"{subject} Internal marks ({internal_val}) must be between 0 and {internal_max}."
-                    }), 400
+                err_exam = _validate_mark_range(f"{subject} Exam marks", exam_val, exam_max)
+                if err_exam:
+                    return jsonify({"error": err_exam}), 400
+                err_int = _validate_mark_range(f"{subject} Internal marks", internal_val, internal_max)
+                if err_int:
+                    return jsonify({"error": err_int}), 400
                 student_entry = {
                     "examScore": exam_val,
                     "internalScore": internal_val,
@@ -5303,10 +5903,9 @@ def erp_exams_student_marks_route():
                     score_val = round(float(raw_score), 1)
                 except (TypeError, ValueError):
                     return jsonify({"error": f"Invalid score for {subject}: {raw_score}"}), 400
-                if score_val < 0 or score_val > total_max:
-                    return jsonify({
-                        "error": f"{subject} marks ({score_val}) must be between 0 and {total_max}."
-                    }), 400
+                err_score = _validate_mark_range(f"{subject} marks", score_val, total_max)
+                if err_score:
+                    return jsonify({"error": err_score}), 400
                 student_entry = {
                     "examScore": score_val,
                     "internalScore": 0.0,
@@ -5357,6 +5956,13 @@ def erp_exams_student_marks_route():
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
 
+    _clear_erp_draft(user.get("username"), "marks", f"{exam_name}__{grade}__{section}__{target_adm}")
+    _log_audit_event(
+        "MARKS_SAVE",
+        user,
+        target=f"{exam_name} / {grade} - Sec {section} / {target_adm}",
+        details={"savedCount": saved_count, "clearedCount": cleared_count},
+    )
     return _no_store_json({"ok": True, "savedCount": saved_count, "clearedCount": cleared_count})
 
 

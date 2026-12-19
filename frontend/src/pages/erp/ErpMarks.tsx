@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { ErpSelect } from "@/components/ErpSelect";
 import {
   ProgressCardView,
@@ -24,14 +25,22 @@ import {
   ErpStudentProgressResponse,
   ErpStudentSubjectEntry,
   ErpUser,
+  clearLocalErpDraft,
+  fetchErpDraft,
   fetchErpStudents,
   fetchStudentAllSubjectMarks,
   fetchStudentProgressCard,
+  getLocalErpDraft,
   getStoredErpToken,
   getStoredErpUser,
+  isAccountDeactivatedError,
   isIitEligible,
+  saveErpDraft,
+  saveLocalErpDraft,
   saveStudentAllSubjectMarks,
 } from "@/lib/erpApi";
+import { sharePdfOnWhatsApp } from "@/lib/nativeDownload";
+import { buildProgressCardPdfBase64 } from "@/lib/pdfGenerator";
 
 const EXAM_OPTIONS = ["FA-1", "FA-2", "SA-1", "FA-3", "FA-4", "SA-2"];
 const CLASS_OPTIONS = [
@@ -81,18 +90,24 @@ export default function ErpMarks() {
   const isUnassignedTeacher = Boolean(
     isTeacher && (!teacherGrade || !teacherSection)
   );
+  const isGradeLocked = Boolean(
+    isTeacher && teacherGrade && teacherGrade.toUpperCase() !== "ALL"
+  );
+  const isSectionLocked = Boolean(
+    isTeacher && teacherSection && teacherSection !== "ALL"
+  );
 
   const [activeTab, setActiveTab] = useState<"entry" | "preview">("entry");
 
   const [examName, setExamName] = useState<string>("FA-1");
   const [grade, setGrade] = useState<string>(() =>
-    isTeacher ? teacherGrade : "Class 9"
+    isGradeLocked ? teacherGrade : "Class 9"
   );
   const [section, setSection] = useState<string>(() =>
-    isTeacher ? teacherSection : "A"
+    isSectionLocked ? teacherSection : "A"
   );
-  const effectiveGrade = isTeacher ? teacherGrade : grade;
-  const effectiveSection = isTeacher ? teacherSection : section;
+  const effectiveGrade = isGradeLocked ? teacherGrade : grade;
+  const effectiveSection = isSectionLocked ? teacherSection : section;
 
   // Class students list & selected student
   const [classStudents, setClassStudents] = useState<ErpStudent[]>([]);
@@ -104,14 +119,29 @@ export default function ErpMarks() {
   const [draftScores, setDraftScores] = useState<
     Record<string, { examStr: string; internalStr: string; absent: boolean }>
   >({});
+  const [rangeWarnings, setRangeWarnings] = useState<Record<string, string>>({});
+  const [draftRestored, setDraftRestored] = useState<boolean>(false);
+  const [isDeactivated, setIsDeactivated] = useState<boolean>(false);
   const [isLoadingMarks, setIsLoadingMarks] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [pendingSavePayload, setPendingSavePayload] = useState<{
+    entries: Array<{
+      subject: string;
+      examScore: number | null;
+      internalScore: number | null;
+      score: number | null;
+      absent: boolean;
+    }>;
+    enteredCount: number;
+  } | null>(null);
+  const draftSyncTimerRef = React.useRef<number | null>(null);
 
   // Preview tab state
   const [progressData, setProgressData] =
     useState<ErpStudentProgressResponse | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState<boolean>(false);
+  const [isSharingPdf, setIsSharingPdf] = useState<boolean>(false);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -144,11 +174,15 @@ export default function ErpMarks() {
           : list[0]?.admissionNo || ""
       );
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to load class students."
-      );
-      setClassStudents([]);
-      setSelectedStudentAdm("");
+      if (isAccountDeactivatedError(err)) {
+        setIsDeactivated(true);
+      } else {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to load class students."
+        );
+        setClassStudents([]);
+        setSelectedStudentAdm("");
+      }
     } finally {
       setIsLoadingStudents(false);
     }
@@ -157,6 +191,8 @@ export default function ErpMarks() {
   useEffect(() => {
     loadClassRoster();
   }, [loadClassRoster]);
+
+  const marksDraftScopeKey = `${examName}__${effectiveGrade}__${effectiveSection}__${selectedStudentAdm}`;
 
   // Load all eligible subjects' marks for selected student + exam
   const loadStudentMarks = useCallback(async () => {
@@ -168,10 +204,13 @@ export default function ErpMarks() {
     ) {
       setSubjectEntries([]);
       setDraftScores({});
+      setDraftRestored(false);
       return;
     }
     setIsLoadingMarks(true);
     setErrorMsg("");
+    setRangeWarnings({});
+    setDraftRestored(false);
     try {
       const data = await fetchStudentAllSubjectMarks(
         examName,
@@ -203,15 +242,67 @@ export default function ErpMarks() {
           absent: Boolean(row.absent),
         };
       }
+
+      const localDraft = getLocalErpDraft<{
+        scores?: Record<
+          string,
+          { examStr: string; internalStr: string; absent: boolean }
+        >;
+      }>(user.username, "marks", marksDraftScopeKey);
+
+      let remoteDraft: {
+        data: {
+          scores?: Record<
+            string,
+            { examStr: string; internalStr: string; absent: boolean }
+          >;
+        };
+      } | null = null;
+      if (!localDraft) {
+        remoteDraft = await fetchErpDraft<{
+          scores?: Record<
+            string,
+            { examStr: string; internalStr: string; absent: boolean }
+          >;
+        }>("marks", marksDraftScopeKey).catch((err) => {
+          if (isAccountDeactivatedError(err)) setIsDeactivated(true);
+          return null;
+        });
+      }
+
+      const restoredScores = localDraft?.data?.scores || remoteDraft?.data?.scores;
+      if (restoredScores && typeof restoredScores === "object") {
+        Object.keys(nextDraft).forEach((subj) => {
+          if (restoredScores[subj]) {
+            nextDraft[subj] = restoredScores[subj];
+          }
+        });
+        setDraftRestored(true);
+      }
+
       setDraftScores(nextDraft);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Failed to load student marks."
-      );
+      if (isAccountDeactivatedError(err)) {
+        setIsDeactivated(true);
+        const localDraft = getLocalErpDraft<{
+          scores?: Record<
+            string,
+            { examStr: string; internalStr: string; absent: boolean }
+          >;
+        }>(user.username, "marks", marksDraftScopeKey);
+        if (localDraft?.data?.scores) {
+          setDraftScores(localDraft.data.scores);
+          setDraftRestored(true);
+        }
+      } else {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to load student marks."
+        );
+      }
     } finally {
       setIsLoadingMarks(false);
     }
-  }, [user, examName, effectiveGrade, effectiveSection, selectedStudentAdm, isUnassignedTeacher]);
+  }, [user, examName, effectiveGrade, effectiveSection, selectedStudentAdm, isUnassignedTeacher, marksDraftScopeKey]);
 
   useEffect(() => {
     if (activeTab === "entry" && selectedStudentAdm && !isUnassignedTeacher) {
@@ -255,29 +346,98 @@ export default function ErpMarks() {
     (s) => s.admissionNo === selectedStudentAdm
   );
 
-  const updateSubjectField = (
-    subject: string,
-    field: "examStr" | "internalStr",
-    value: string
+  const persistMarksDraft = (
+    nextScores: Record<
+      string,
+      { examStr: string; internalStr: string; absent: boolean }
+    >
   ) => {
+    if (!user || isUnassignedTeacher || isDeactivated || !selectedStudentAdm) {
+      return;
+    }
+    const payload = { scores: nextScores };
+    saveLocalErpDraft(user.username, "marks", marksDraftScopeKey, payload);
+    if (draftSyncTimerRef.current !== null) {
+      window.clearTimeout(draftSyncTimerRef.current);
+    }
+    draftSyncTimerRef.current = window.setTimeout(() => {
+      saveErpDraft("marks", marksDraftScopeKey, payload).catch((err) => {
+        if (isAccountDeactivatedError(err)) {
+          setIsDeactivated(true);
+        }
+      });
+    }, 650);
+  };
+
+  const updateSubjectField = (
+    row: ErpStudentSubjectEntry,
+    field: "examStr" | "internalStr",
+    rawValue: string
+  ) => {
+    if (isDeactivated) return;
+    const maxAllowed =
+      field === "internalStr"
+        ? row.internalMax
+        : row.hasInternals
+          ? row.examMax
+          : row.maxMarks;
+
+    let cleanValue = rawValue;
+    let warning = "";
+
+    if (cleanValue.trim() !== "") {
+      if (cleanValue.trim().startsWith("-")) {
+        cleanValue = "0";
+        warning = "Minimum marks allowed is 0";
+      } else {
+        const parsed = Number(cleanValue);
+        if (!Number.isNaN(parsed)) {
+          if (parsed < 0) {
+            cleanValue = "0";
+            warning = "Minimum marks allowed is 0";
+          } else if (parsed > maxAllowed) {
+            cleanValue = String(maxAllowed);
+            warning = `Max allowed is ${maxAllowed}`;
+          }
+        }
+      }
+    }
+
+    setRangeWarnings((prev) => {
+      if (!warning) {
+        const copy = { ...prev };
+        delete copy[row.subject];
+        return copy;
+      }
+      return { ...prev, [row.subject]: warning };
+    });
+
     setDraftScores((prev) => {
-      const curr = prev[subject] || {
+      const curr = prev[row.subject] || {
         examStr: "",
         internalStr: "",
         absent: false,
       };
-      return {
+      const next = {
         ...prev,
-        [subject]: {
+        [row.subject]: {
           ...curr,
-          [field]: value,
+          [field]: cleanValue,
           absent: false,
         },
       };
+      persistMarksDraft(next);
+      return next;
     });
   };
 
   const toggleSubjectAbsent = (subject: string) => {
+    if (isDeactivated) return;
+    setRangeWarnings((prev) => {
+      const copy = { ...prev };
+      delete copy[subject];
+      return copy;
+    });
     setDraftScores((prev) => {
       const curr = prev[subject] || {
         examStr: "",
@@ -285,7 +445,7 @@ export default function ErpMarks() {
         absent: false,
       };
       const nextAbsent = !curr.absent;
-      return {
+      const next = {
         ...prev,
         [subject]: {
           examStr: nextAbsent ? "" : curr.examStr,
@@ -293,11 +453,13 @@ export default function ErpMarks() {
           absent: nextAbsent,
         },
       };
+      persistMarksDraft(next);
+      return next;
     });
   };
 
-  const handleSaveAllSubjects = async () => {
-    if (!selectedStudentAdm || subjectEntries.length === 0) return;
+  const handleSaveAllSubjects = () => {
+    if (isDeactivated || !selectedStudentAdm || subjectEntries.length === 0) return;
 
     const entries: Array<{
       subject: string;
@@ -423,6 +585,14 @@ export default function ErpMarks() {
       return;
     }
 
+    const enteredCount = entries.filter(
+      (item) => item.absent || item.score !== null
+    ).length;
+    setPendingSavePayload({ entries, enteredCount });
+  };
+
+  const handleConfirmSaveMarks = async () => {
+    if (!pendingSavePayload || !selectedStudentAdm) return;
     setIsSaving(true);
     try {
       const res = await saveStudentAllSubjectMarks({
@@ -430,20 +600,28 @@ export default function ErpMarks() {
         grade: effectiveGrade,
         section: effectiveSection,
         admissionNo: selectedStudentAdm,
-        entries,
+        entries: pendingSavePayload.entries,
       });
+      clearLocalErpDraft(user.username, "marks", marksDraftScopeKey);
+      setDraftRestored(false);
+      setPendingSavePayload(null);
       toast({
         title: "All Subject Marks Saved",
         description: `${selectedStudentObj?.studentName || selectedStudentAdm} (${examName}): saved ${res.savedCount} subject(s).`,
       });
       await loadStudentMarks();
     } catch (err) {
-      toast({
-        title: "Save Failed",
-        description:
-          err instanceof Error ? err.message : "Could not save student marks.",
-        variant: "destructive",
-      });
+      if (isAccountDeactivatedError(err)) {
+        setIsDeactivated(true);
+        setPendingSavePayload(null);
+      } else {
+        toast({
+          title: "Save Failed",
+          description:
+            err instanceof Error ? err.message : "Could not save student marks.",
+          variant: "destructive",
+        });
+      }
     } finally {
       setIsSaving(false);
     }
@@ -458,8 +636,8 @@ export default function ErpMarks() {
   const savedSubjectCount = subjectEntries.filter((s) => s.alreadyEntered).length;
   const publishedSet = new Set(progressData?.availableExams || []);
 
-  const handleSendProgressWhatsApp = () => {
-    if (!progressData || !activeExamCard) return;
+  const handleSendProgressWhatsApp = async () => {
+    if (!progressData || !activeExamCard || isSharingPdf) return;
     const stu = progressData.student;
     const fallbackStu = classStudents.find(
       (s) => s.admissionNo === stu.admissionNo
@@ -475,35 +653,34 @@ export default function ErpMarks() {
       return;
     }
     const cleanPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
-    const rollText = stu.rollNo ? String(stu.rollNo) : "—";
-    const subjectLines = activeExamCard.subjects.map((row) => {
-      if (row.absent) {
-        return `• ${row.subject}: AB`;
-      }
-      if (row.hasInternals) {
-        const examPart = row.examScore ?? row.score ?? 0;
-        const intPart = row.internalScore ?? 0;
-        return `• ${row.subject}: ${row.score}/${row.maxMarks} (Exam ${examPart}/${row.examMax} + Int ${intPart}/${row.internalMax}) (${row.grade})`;
-      }
-      return `• ${row.subject}: ${row.score}/${row.maxMarks} (${row.grade})`;
-    });
 
-    const message = [
-      "Vijaya Bharathi English Medium High School, Madanapalle",
-      `Progress Report - ${activeExamCard.examName}`,
-      `Student: ${stu.studentName}`,
-      `Admission No: ${stu.admissionNo} | Roll: ${rollText}`,
-      `Class: ${stu.grade} - Section ${stu.section}`,
-      "",
-      ...subjectLines,
-      "",
-      `Total: ${activeExamCard.totalObtained}/${activeExamCard.totalMax} | Percentage: ${activeExamCard.percentage}% | Grade: ${activeExamCard.overallGrade}`,
-    ].join("\n");
-
-    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
-    const opened = window.open(url, "_blank", "noopener,noreferrer");
-    if (!opened) {
-      window.location.href = url;
+    setIsSharingPdf(true);
+    try {
+      const { base64, filename } = await buildProgressCardPdfBase64({
+        student: stu,
+        examCard: activeExamCard,
+      });
+      const method = await sharePdfOnWhatsApp({
+        base64Data: base64,
+        fileName: filename,
+        phone: cleanPhone,
+        caption: "Check your student marks",
+      });
+      if (method === "downloaded") {
+        toast({
+          title: `PDF Downloaded (${filename})`,
+          description: "Attach this downloaded PDF in WhatsApp with message: Check your student marks",
+        });
+      }
+    } catch (err) {
+      toast({
+        title: "WhatsApp PDF Share Failed",
+        description:
+          err instanceof Error ? err.message : "Could not share Progress Card PDF.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSharingPdf(false);
     }
   };
 
@@ -552,11 +729,18 @@ export default function ErpMarks() {
       {/* Selector Card (Exam, Class, Section, SELECT STUDENT) */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5 print:hidden">
         {isTeacher && (
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6EC] border border-amber-200 text-[#244B3C] text-[11px] font-bold">
               <Lock className="w-3 h-3 text-amber-700" />
-              Assigned: {effectiveGrade} • Sec {effectiveSection}
+              Scope:{" "}
+              {teacherGrade.toUpperCase() === "ALL" ? "All Classes" : teacherGrade} •{" "}
+              {teacherSection === "ALL" ? "All Sections" : `Sec ${teacherSection}`}
             </span>
+            {draftRestored && activeTab === "entry" && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                Draft restored
+              </span>
+            )}
           </div>
         )}
         <div className="grid grid-cols-3 gap-2">
@@ -578,13 +762,13 @@ export default function ErpMarks() {
             </label>
             <ErpSelect
               label="Select Class"
-              disabled={isTeacher}
+              disabled={isGradeLocked}
               value={effectiveGrade}
               onChange={(val) => {
-                if (!isTeacher) setGrade(val);
+                if (!isGradeLocked) setGrade(val);
               }}
               options={
-                isTeacher
+                isGradeLocked
                   ? [{ value: effectiveGrade, label: effectiveGrade }]
                   : CLASS_OPTIONS.map((cls) => ({ value: cls, label: cls }))
               }
@@ -597,13 +781,13 @@ export default function ErpMarks() {
             </label>
             <ErpSelect
               label="Select Section"
-              disabled={isTeacher}
+              disabled={isSectionLocked}
               value={effectiveSection}
               onChange={(val) => {
-                if (!isTeacher) setSection(val);
+                if (!isSectionLocked) setSection(val);
               }}
               options={
-                isTeacher
+                isSectionLocked
                   ? [
                       {
                         value: effectiveSection,
@@ -787,11 +971,11 @@ export default function ErpMarks() {
                             min={0}
                             max={row.maxMarks}
                             step="any"
-                            disabled={draft.absent}
+                            disabled={draft.absent || isDeactivated}
                             value={draft.absent ? "" : draft.examStr}
                             onChange={(e) =>
                               updateSubjectField(
-                                row.subject,
+                                row,
                                 "examStr",
                                 e.target.value
                               )
@@ -821,6 +1005,7 @@ export default function ErpMarks() {
 
                         <button
                           type="button"
+                          disabled={isDeactivated}
                           onClick={() => toggleSubjectAbsent(row.subject)}
                           className={`h-10 px-2.5 rounded-xl border text-xs font-extrabold transition-colors ${
                             draft.absent
@@ -844,11 +1029,11 @@ export default function ErpMarks() {
                             min={0}
                             max={row.examMax}
                             step="any"
-                            disabled={draft.absent}
+                            disabled={draft.absent || isDeactivated}
                             value={draft.absent ? "" : draft.examStr}
                             onChange={(e) =>
                               updateSubjectField(
-                                row.subject,
+                                row,
                                 "examStr",
                                 e.target.value
                               )
@@ -872,11 +1057,11 @@ export default function ErpMarks() {
                             min={0}
                             max={row.internalMax}
                             step="any"
-                            disabled={draft.absent}
+                            disabled={draft.absent || isDeactivated}
                             value={draft.absent ? "" : draft.internalStr}
                             onChange={(e) =>
                               updateSubjectField(
-                                row.subject,
+                                row,
                                 "internalStr",
                                 e.target.value
                               )
@@ -905,6 +1090,12 @@ export default function ErpMarks() {
                         </div>
                       </div>
                     )}
+
+                    {rangeWarnings[row.subject] && (
+                      <p className="text-[11px] font-bold text-rose-600 pt-0.5">
+                        {rangeWarnings[row.subject]}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -915,7 +1106,7 @@ export default function ErpMarks() {
               <div className="max-w-3xl mx-auto pointer-events-auto">
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isDeactivated}
                   onClick={handleSaveAllSubjects}
                   className="w-full py-3.5 rounded-2xl bg-[#244B3C] hover:opacity-95 text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 disabled:opacity-60"
                 >
@@ -1001,6 +1192,25 @@ export default function ErpMarks() {
       )}
         </>
       )}
+
+      <ErpConfirmModal
+        isOpen={Boolean(pendingSavePayload)}
+        title="Confirm Save Marks"
+        description={`Save ${examName} subject marks for ${selectedStudentObj?.studentName || selectedStudentAdm}?`}
+        summary={
+          pendingSavePayload
+            ? `${selectedStudentObj?.studentName || selectedStudentAdm} (${selectedStudentAdm})\n${effectiveGrade} • Section ${effectiveSection} • ${examName}\nSubjects entered: ${pendingSavePayload.enteredCount}/${subjectEntries.length}`
+            : undefined
+        }
+        confirmLabel="Save"
+        cancelLabel="Recheck"
+        tone="save"
+        isBusy={isSaving}
+        onCancel={() => {
+          if (!isSaving) setPendingSavePayload(null);
+        }}
+        onConfirm={handleConfirmSaveMarks}
+      />
     </ErpLayout>
   );
 }

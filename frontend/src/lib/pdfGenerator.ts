@@ -599,9 +599,26 @@ export async function downloadFeeReceiptPdf(
   );
 }
 
-export async function downloadProgressCardPdf(
-  input: ProgressCardPdfInput
-): Promise<PdfDownloadResult> {
+export function buildProgressCardFilename(
+  student: ErpStudentProgressResponse["student"],
+  examCard: ErpProgressExamCard
+): string {
+  const cleanPart = (raw: string, fallback: string, stripSpaces = false) => {
+    const source = stripSpaces ? raw.replace(/\s+/g, "") : raw;
+    const cleaned = source
+      .trim()
+      .replace(/[^A-Za-z0-9-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    return cleaned || fallback;
+  };
+  const namePart = cleanPart(String(student.studentName || ""), "Student");
+  const classPart = cleanPart(String(student.grade || ""), "Class", true);
+  const secPart = cleanPart(String(student.section || "A").toUpperCase(), "A", true);
+  const examPart = cleanPart(String(examCard.examName || ""), "Exam");
+  return `${namePart}_${classPart}_${secPart}_${examPart}.pdf`;
+}
+
+export function buildProgressCardPdfBytes(input: ProgressCardPdfInput): Uint8Array {
   const { student, examCard } = input;
   const isSa =
     examCard.examName.trim().toUpperCase().startsWith("SA") ||
@@ -887,10 +904,27 @@ export async function downloadProgressCardPdf(
     align: "center",
   });
 
-  const pdfBytes = pdf.buildPdfBytes();
+  return pdf.buildPdfBytes();
+}
+
+export async function buildProgressCardPdfBase64(
+  input: ProgressCardPdfInput
+): Promise<{ base64: string; filename: string }> {
+  const pdfBytes = buildProgressCardPdfBytes(input);
+  return {
+    base64: bytesToBase64(pdfBytes),
+    filename: buildProgressCardFilename(input.student, input.examCard),
+  };
+}
+
+export async function downloadProgressCardPdf(
+  input: ProgressCardPdfInput
+): Promise<PdfDownloadResult> {
+  const pdfBytes = buildProgressCardPdfBytes(input);
+  const filename = buildProgressCardFilename(input.student, input.examCard);
   return deliverPdfBytes(
     pdfBytes,
-    `VBHS_ProgressCard_${student.admissionNo}_${examCard.examName}`,
-    `Progress Card - ${examCard.examName} (${student.studentName})`
+    filename,
+    `Progress Card - ${input.examCard.examName} (${input.student.studentName})`
   );
 }

@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   RefreshCw,
 } from "lucide-react";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { ErpLayout } from "@/components/ErpLayout";
 import { ErpSelect } from "@/components/ErpSelect";
 import { ErpUser, getStoredErpToken, getStoredErpUser } from "@/lib/erpApi";
@@ -54,6 +55,11 @@ export default function ErpNotices() {
     type: "success" | "error" | null;
     text: string;
   }>({ type: null, text: "" });
+  const [confirmAction, setConfirmAction] = useState<
+    | null
+    | { type: "create" }
+    | { type: "delete"; notice: SchoolNotice }
+  >(null);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -197,7 +203,18 @@ export default function ErpNotices() {
       {/* Post New Notice Form (Principal & Teacher) */}
       {canManage && (
         <form
-          onSubmit={handleCreate}
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFeedback({ type: null, text: "" });
+            if (!title.trim() || !description.trim()) {
+              setFeedback({
+                type: "error",
+                text: "Please enter both a notice title and message.",
+              });
+              return;
+            }
+            setConfirmAction({ type: "create" });
+          }}
           className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3"
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -332,7 +349,7 @@ export default function ErpNotices() {
               {canManage && (
                 <button
                   type="button"
-                  onClick={() => handleDelete(notice.id)}
+                  onClick={() => setConfirmAction({ type: "delete", notice })}
                   disabled={deletingId === notice.id}
                   className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 shrink-0 disabled:opacity-50"
                   aria-label="Delete notice"
@@ -348,6 +365,45 @@ export default function ErpNotices() {
           ))
         )}
       </div>
+
+      <ErpConfirmModal
+        isOpen={Boolean(confirmAction)}
+        title={
+          confirmAction?.type === "create"
+            ? "Publish School Notice?"
+            : "Delete School Notice?"
+        }
+        description={
+          confirmAction?.type === "create"
+            ? "This circular will be published immediately to the live website notice ticker and parent portal."
+            : "This notice will be permanently removed from the school notice board."
+        }
+        summary={
+          confirmAction?.type === "create"
+            ? `${category} • ${date} — ${title.trim()}`
+            : confirmAction?.type === "delete"
+              ? `${confirmAction.notice.category} • ${confirmAction.notice.date} — ${confirmAction.notice.title}`
+              : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone={confirmAction?.type === "delete" ? "danger" : "save"}
+        isBusy={isSubmitting || Boolean(deletingId)}
+        onCancel={() => {
+          if (!isSubmitting && !deletingId) {
+            setConfirmAction(null);
+          }
+        }}
+        onConfirm={async () => {
+          if (!confirmAction) return;
+          if (confirmAction.type === "create") {
+            await handleCreate({ preventDefault: () => {} } as React.FormEvent);
+          } else {
+            await handleDelete(confirmAction.notice.id);
+          }
+          setConfirmAction(null);
+        }}
+      />
     </ErpLayout>
   );
 }

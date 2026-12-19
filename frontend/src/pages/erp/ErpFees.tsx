@@ -14,6 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { ErpLayout } from "@/components/ErpLayout";
 import { ErpSelect } from "@/components/ErpSelect";
 import { FeeReceiptModal, ReceiptStudentInfo } from "@/components/FeeReceiptModal";
@@ -106,15 +107,19 @@ export default function ErpFees() {
   const isUnassignedTeacher = Boolean(
     isTeacher && (!teacherGrade || !teacherSection)
   );
+  const teacherHasAllGrades = isTeacher && teacherGrade.toUpperCase() === "ALL";
+  const teacherHasAllSections = isTeacher && teacherSection === "ALL";
+  const isGradeLocked = isTeacher && !teacherHasAllGrades;
+  const isSectionLocked = isTeacher && !teacherHasAllSections;
 
   const [grade, setGrade] = useState<string>(
-    isTeacher ? teacherGrade : "All"
+    isTeacher ? (teacherHasAllGrades ? "All" : teacherGrade) : "All"
   );
   const [section, setSection] = useState<string>(
-    isTeacher ? teacherSection : "All"
+    isTeacher ? (teacherHasAllSections ? "All" : teacherSection) : "All"
   );
-  const effectiveGrade = isTeacher ? teacherGrade : grade;
-  const effectiveSection = isTeacher ? teacherSection : section;
+  const effectiveGrade = isGradeLocked ? teacherGrade : grade;
+  const effectiveSection = isSectionLocked ? teacherSection : section;
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const [students, setStudents] = useState<ErpStudentFeeLedger[]>([]);
@@ -169,6 +174,9 @@ export default function ErpFees() {
     payment: ErpFeePayment;
   } | null>(null);
   const [deletingReceipt, setDeletingReceipt] = useState<boolean>(false);
+  const [confirmAction, setConfirmAction] = useState<
+    null | "structure" | "collect" | "editReceipt"
+  >(null);
 
   // Printable Receipt Modal
   const [receiptModalState, setReceiptModalState] = useState<{
@@ -693,7 +701,8 @@ export default function ErpFees() {
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6EC] border border-amber-200 text-[#244B3C] text-[11px] font-bold">
               <Lock className="w-3 h-3 text-amber-700" />
-              Assigned: {effectiveGrade} • Sec {effectiveSection}
+              Scope: {teacherHasAllGrades ? "All Classes" : teacherGrade} •{" "}
+              {teacherHasAllSections ? "All Sections" : `Sec ${teacherSection}`}
             </span>
           </div>
         )}
@@ -704,13 +713,13 @@ export default function ErpFees() {
             </label>
             <ErpSelect
               label="Select Class"
-              disabled={isTeacher}
+              disabled={isGradeLocked}
               value={effectiveGrade}
               onChange={(val) => {
-                if (!isTeacher) setGrade(val);
+                if (!isGradeLocked) setGrade(val);
               }}
               options={
-                isTeacher
+                isGradeLocked
                   ? [{ value: effectiveGrade, label: effectiveGrade }]
                   : CLASS_OPTIONS.map((cls) => ({
                       value: cls,
@@ -726,13 +735,13 @@ export default function ErpFees() {
             </label>
             <ErpSelect
               label="Select Section"
-              disabled={isTeacher}
+              disabled={isSectionLocked}
               value={effectiveSection}
               onChange={(val) => {
-                if (!isTeacher) setSection(val);
+                if (!isSectionLocked) setSection(val);
               }}
               options={
-                isTeacher
+                isSectionLocked
                   ? [
                       {
                         value: effectiveSection,
@@ -925,7 +934,13 @@ export default function ErpFees() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveStructure} className="p-4 space-y-3 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setConfirmAction("structure");
+              }}
+              className="p-4 space-y-3 text-xs"
+            >
               {structureMode === "class" ? (
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
@@ -1054,7 +1069,13 @@ export default function ErpFees() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleRecordPayment} className="p-4 space-y-3 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setConfirmAction("collect");
+              }}
+              className="p-4 space-y-3 text-xs"
+            >
               <div className="p-3 rounded-xl bg-[#FDF6EC] border border-amber-200 flex items-center justify-between">
                 <div>
                   <p className="font-bold text-slate-900">
@@ -1125,15 +1146,18 @@ export default function ErpFees() {
                 </div>
               </div>
 
-              {isIitEligible(collectTarget.grade, collectTarget.section) &&
-                payFeeHead === "IIT Fee" &&
-                collectTarget.iitFee > 0 && (
+              {isIitEligible(
+                editReceiptTarget.student.grade,
+                editReceiptTarget.student.section
+              ) &&
+                editFeeHead === "IIT Fee" &&
+                editReceiptTarget.student.iitFee > 0 && (
                   <div className="px-3 py-2 rounded-xl bg-[#FDF6EC] border border-amber-200 flex items-center justify-between text-[11px]">
                     <span className="font-semibold text-amber-900">
                       IIT Fee Balance
                     </span>
                     <span className="font-bold text-rose-600">
-                      IIT Due: {formatINR(collectTarget.iitBalanceDue)}
+                      IIT Due: {formatINR(editReceiptTarget.student.iitBalanceDue)}
                     </span>
                   </div>
                 )}
@@ -1333,7 +1357,13 @@ export default function ErpFees() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveEditedReceipt} className="p-4 space-y-3 text-xs">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setConfirmAction("editReceipt");
+              }}
+              className="p-4 space-y-3 text-xs"
+            >
               <div className="p-3 rounded-xl bg-[#FDF6EC] border border-amber-200 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-bold text-slate-900 truncate">
@@ -1408,15 +1438,18 @@ export default function ErpFees() {
                 </div>
               </div>
 
-              {isIitEligible(collectTarget.grade, collectTarget.section) &&
-                payFeeHead === "IIT Fee" &&
-                collectTarget.iitFee > 0 && (
+              {isIitEligible(
+                editReceiptTarget.student.grade,
+                editReceiptTarget.student.section
+              ) &&
+                editFeeHead === "IIT Fee" &&
+                editReceiptTarget.student.iitFee > 0 && (
                   <div className="px-3 py-2 rounded-xl bg-[#FDF6EC] border border-amber-200 flex items-center justify-between text-[11px]">
                     <span className="font-semibold text-amber-900">
                       IIT Fee Balance
                     </span>
                     <span className="font-bold text-rose-600">
-                      IIT Due: {formatINR(collectTarget.iitBalanceDue)}
+                      IIT Due: {formatINR(editReceiptTarget.student.iitBalanceDue)}
                     </span>
                   </div>
                 )}
@@ -1475,59 +1508,84 @@ export default function ErpFees() {
       )}
 
       {/* Modal 5: Delete Fee Receipt Confirmation (Principal) */}
-      {isPrincipal && deleteReceiptTarget && (
-        <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
-            <div className="bg-[#244B3C] text-white px-4 py-3 flex items-center justify-between">
-              <h3 className="font-serif font-bold text-sm">Delete Fee Receipt</h3>
-              <button
-                type="button"
-                disabled={deletingReceipt}
-                onClick={() => setDeleteReceiptTarget(null)}
-                className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-4 text-xs">
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1">
-                <p className="font-bold text-sm">
-                  Delete receipt {deleteReceiptTarget.payment.receiptNo} for{" "}
-                  {formatINR(deleteReceiptTarget.payment.amount)}?
-                </p>
-                <p className="text-[11px] text-rose-700">
-                  Student: {deleteReceiptTarget.student.studentName} (
-                  {deleteReceiptTarget.student.admissionNo}). Paid and balance due
-                  totals will recalculate automatically.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={deletingReceipt}
-                  onClick={() => setDeleteReceiptTarget(null)}
-                  className="flex-1 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 disabled:opacity-60"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={deletingReceipt}
-                  onClick={handleConfirmDeleteReceipt}
-                  className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-60"
-                >
-                  {deletingReceipt ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-4 h-4" />
-                  )}
-                  <span>{deletingReceipt ? "Deleting..." : "Delete"}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ErpConfirmModal
+        isOpen={Boolean(isPrincipal && deleteReceiptTarget)}
+        title="Delete Fee Receipt?"
+        description="Paid and balance due totals for this student will recalculate automatically."
+        summary={
+          deleteReceiptTarget
+            ? `${deleteReceiptTarget.payment.receiptNo} • ${deleteReceiptTarget.student.studentName} (${deleteReceiptTarget.student.admissionNo}) — ${formatINR(deleteReceiptTarget.payment.amount)}`
+            : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone="danger"
+        isBusy={deletingReceipt}
+        onCancel={() => {
+          if (!deletingReceipt) setDeleteReceiptTarget(null);
+        }}
+        onConfirm={handleConfirmDeleteReceipt}
+      />
+
+      {/* Action Confirmation Modal for Fee Structure, Payment, and Receipt Edit */}
+      <ErpConfirmModal
+        isOpen={Boolean(isPrincipal && confirmAction)}
+        title={
+          confirmAction === "structure"
+            ? structureMode === "class"
+              ? "Save Class Fee Structure?"
+              : "Save Student Fee?"
+            : confirmAction === "collect"
+              ? "Collect Fee Payment?"
+              : "Update Fee Receipt?"
+        }
+        description={
+          confirmAction === "structure"
+            ? structureMode === "class"
+              ? "This will update the fee structure for active students in the selected class."
+              : "This will update the fee structure and concession for this student."
+            : confirmAction === "collect"
+              ? "This will record a fee payment and generate an official receipt."
+              : "This will update the receipt amount/details and recalculate student fee balances."
+        }
+        summary={
+          confirmAction === "structure"
+            ? structureMode === "class"
+              ? `${structureGrade} • ${structureSection === "All" ? "All Sections" : `Section ${structureSection}`} — Net Fee ${formatINR(previewNetTotal)}`
+              : `${structureStudentName} (${structureAdmNo}) — Net Fee ${formatINR(previewNetTotal)}`
+            : confirmAction === "collect" && collectTarget
+              ? `${collectTarget.studentName} (${collectTarget.admissionNo}) — ${formatINR(Number(payAmount || 0))} • ${payFeeHead} (${payMode})`
+              : confirmAction === "editReceipt" && editReceiptTarget
+                ? `${editReceiptTarget.payment.receiptNo} • ${editReceiptTarget.student.studentName} — ${formatINR(Number(editAmount || 0))} (${editFeeHead})`
+                : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone="save"
+        isBusy={
+          confirmAction === "structure"
+            ? savingStructure
+            : confirmAction === "collect"
+              ? savingPayment
+              : savingEditReceipt
+        }
+        onCancel={() => {
+          if (!savingStructure && !savingPayment && !savingEditReceipt) {
+            setConfirmAction(null);
+          }
+        }}
+        onConfirm={async () => {
+          const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
+          if (confirmAction === "structure") {
+            await handleSaveStructure(fakeEvent);
+          } else if (confirmAction === "collect") {
+            await handleRecordPayment(fakeEvent);
+          } else if (confirmAction === "editReceipt") {
+            await handleSaveEditedReceipt(fakeEvent);
+          }
+          setConfirmAction(null);
+        }}
+      />
         </>
       )}
     </ErpLayout>

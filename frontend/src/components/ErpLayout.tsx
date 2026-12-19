@@ -1,7 +1,12 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowLeft, Bell, Power } from "lucide-react";
-import { ErpUser, erpLogout } from "@/lib/erpApi";
+import { AlertTriangle, ArrowLeft, Bell, Power } from "lucide-react";
+import {
+  ERP_DEACTIVATED_EVENT,
+  ErpUser,
+  erpLogoutAsync,
+} from "@/lib/erpApi";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
 
 interface ErpLayoutProps {
@@ -23,10 +28,29 @@ export function ErpLayout({
 }: ErpLayoutProps) {
   const [location, setLocation] = useLocation();
   const isHome = location === "/home" || location === "/";
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isDeactivatedBanner, setIsDeactivatedBanner] = useState(false);
 
-  const handleLogout = () => {
-    erpLogout();
-    setLocation("/");
+  useEffect(() => {
+    const onDeactivated = () => {
+      setIsDeactivatedBanner(true);
+    };
+    window.addEventListener(ERP_DEACTIVATED_EVENT, onDeactivated);
+    return () => {
+      window.removeEventListener(ERP_DEACTIVATED_EVENT, onDeactivated);
+    };
+  }, []);
+
+  const handleConfirmLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      await erpLogoutAsync();
+      setShowLogoutConfirm(false);
+      setLocation("/");
+    } finally {
+      setIsLoggingOut(false);
+    }
   };
 
   const handleBellClick = () => {
@@ -81,7 +105,7 @@ export function ErpLayout({
 
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => setShowLogoutConfirm(true)}
               className="w-9 h-9 rounded-full bg-rose-500/20 hover:bg-rose-500/35 text-rose-100 flex items-center justify-center transition-colors"
               aria-label="Logout"
               title="Logout"
@@ -94,6 +118,17 @@ export function ErpLayout({
 
       {/* Main Mobile Content */}
       <main className="flex-grow max-w-2xl w-full mx-auto px-4 py-4 flex flex-col gap-4">
+        {isDeactivatedBanner && (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex items-start gap-2.5 text-amber-950 shadow-sm">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="text-xs leading-relaxed">
+              <p className="font-bold">Account Deactivated by Principal</p>
+              <p className="text-[11px] text-amber-900 mt-0.5">
+                Account deactivated by Principal. All entries saved earlier are safe, and your unsaved work is kept as a draft on this device.
+              </p>
+            </div>
+          </div>
+        )}
         {children}
       </main>
 
@@ -103,6 +138,19 @@ export function ErpLayout({
           Vijaya Bharathi English Medium High School
         </p>
       </footer>
+
+      <ErpConfirmModal
+        isOpen={showLogoutConfirm}
+        title="Confirm Logout"
+        description="Log out of Vijaya Bharathi ERP?"
+        summary={`${user.name} (${user.role === "principal" ? "Principal" : user.role === "teacher" ? "Class Teacher" : "Student"})`}
+        confirmLabel="Logout"
+        cancelLabel="Cancel"
+        tone="logout"
+        isBusy={isLoggingOut}
+        onConfirm={handleConfirmLogout}
+        onCancel={() => setShowLogoutConfirm(false)}
+      />
     </div>
   );
 }

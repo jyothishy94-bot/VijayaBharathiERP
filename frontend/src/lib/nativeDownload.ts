@@ -11,6 +11,12 @@ export interface SaveFileToDeviceResult {
 
 interface AndroidDownloaderBridge {
   saveBase64File: (base64Data: string, fileName: string, mimeType: string) => void;
+  sharePdfToWhatsApp?: (
+    base64Data: string,
+    fileName: string,
+    phone: string,
+    caption: string
+  ) => void;
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -81,6 +87,64 @@ export async function saveFileToDevice({
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 
   return { method: "browser", fileName: safeName };
+}
+
+export async function sharePdfOnWhatsApp({
+  base64Data,
+  fileName,
+  phone,
+  caption = "Check your student marks",
+}: {
+  base64Data: string;
+  fileName: string;
+  phone: string;
+  caption?: string;
+}): Promise<"android" | "web-share" | "downloaded"> {
+  const cleanBase64 = stripDataUrlPrefix(base64Data);
+  const safeName = fileName.trim() || "Progress_Card.pdf";
+  const win =
+    typeof window !== "undefined"
+      ? (window as unknown as { AndroidDownloader?: AndroidDownloaderBridge })
+      : undefined;
+
+  if (
+    win?.AndroidDownloader &&
+    typeof win.AndroidDownloader.sharePdfToWhatsApp === "function"
+  ) {
+    win.AndroidDownloader.sharePdfToWhatsApp(
+      cleanBase64,
+      safeName,
+      phone,
+      caption
+    );
+    return "android";
+  }
+
+  const bytes = base64ToUint8Array(cleanBase64);
+  const pdfFile = new File([bytes as unknown as BlobPart], safeName, {
+    type: "application/pdf",
+  });
+
+  if (
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [pdfFile] })
+  ) {
+    await navigator.share({
+      files: [pdfFile],
+      title: safeName,
+      text: caption,
+    });
+    return "web-share";
+  }
+
+  await saveFileToDevice({
+    base64Data: cleanBase64,
+    fileName: safeName,
+    mimeType: "application/pdf",
+  });
+  return "downloaded";
 }
 
 function escapeXml(value: string): string {

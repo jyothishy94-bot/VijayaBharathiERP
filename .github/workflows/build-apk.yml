@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-    paths-ignore: ['apk/**']
+    paths-ignore: ['apk/**', 'audit_logs/**']
   workflow_dispatch:
 
 permissions:

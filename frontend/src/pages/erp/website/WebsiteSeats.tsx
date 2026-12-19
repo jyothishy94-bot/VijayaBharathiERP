@@ -19,6 +19,7 @@ import {
   updateIITSeatsConfig,
   VALID_CLASSES,
 } from "@/lib/firebase";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { WebsiteSubShell } from "./WebsiteSubShell";
 
 const SEAT_STATUSES = [
@@ -44,6 +45,11 @@ export default function WebsiteSeats() {
     type: "success" | "error" | null;
     text: string;
   }>({ type: null, text: "" });
+  const [confirmSeatAction, setConfirmSeatAction] = useState<
+    | null
+    | { type: "class"; className: string }
+    | { type: "iit"; className: string }
+  >(null);
 
   useEffect(() => {
     const unsubscribe = subscribeToSeatsMap((config) => {
@@ -300,7 +306,7 @@ export default function WebsiteSeats() {
                 <button
                   type="button"
                   disabled={!hasPending || syncing}
-                  onClick={() => handleApplyClass(className)}
+                  onClick={() => setConfirmSeatAction({ type: "class", className })}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
                     hasPending
                       ? "bg-[#244B3C] text-white shadow-sm"
@@ -395,7 +401,7 @@ export default function WebsiteSeats() {
                 <button
                   type="button"
                   disabled={!hasPending || syncing}
-                  onClick={() => handleApplyIit(className)}
+                  onClick={() => setConfirmSeatAction({ type: "iit", className })}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 ${
                     hasPending
                       ? "bg-[#244B3C] text-white shadow-sm"
@@ -415,6 +421,53 @@ export default function WebsiteSeats() {
           );
         })}
       </div>
+
+      <ErpConfirmModal
+        isOpen={Boolean(confirmSeatAction)}
+        title={
+          confirmSeatAction?.type === "iit"
+            ? "Update IIT Foundation Seats?"
+            : "Update Class Seat Availability?"
+        }
+        description="This immediately updates the live seat count shown on the public school website."
+        summary={
+          confirmSeatAction?.type === "class"
+            ? (() => {
+                const cfg = localEdits[confirmSeatAction.className];
+                return cfg
+                  ? `${confirmSeatAction.className}: ${cfg.availableSeats} seats (${cfg.status})`
+                  : confirmSeatAction.className;
+              })()
+            : confirmSeatAction?.type === "iit"
+              ? (() => {
+                  const cfg = localIitEdits[confirmSeatAction.className];
+                  return cfg
+                    ? `${confirmSeatAction.className} IIT: total capacity ${cfg.total} (allocated ${cfg.allocated})`
+                    : `${confirmSeatAction.className} IIT`;
+                })()
+              : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone="save"
+        isBusy={
+          confirmSeatAction?.type === "class"
+            ? Boolean(isSyncing[confirmSeatAction.className])
+            : confirmSeatAction?.type === "iit"
+              ? Boolean(isIitSyncing[confirmSeatAction.className])
+              : false
+        }
+        onCancel={() => setConfirmSeatAction(null)}
+        onConfirm={async () => {
+          if (!confirmSeatAction) return;
+          if (confirmSeatAction.type === "class") {
+            await handleApplyClass(confirmSeatAction.className);
+          } else {
+            await handleApplyIit(confirmSeatAction.className);
+          }
+          setConfirmSeatAction(null);
+        }}
+      />
     </WebsiteSubShell>
   );
 }

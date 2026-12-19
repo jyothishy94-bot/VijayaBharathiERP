@@ -24,6 +24,7 @@ import {
   subscribeToAdmissions,
   updateAdmissionStatus,
 } from "@/lib/firebase";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { WebsiteSubShell } from "./WebsiteSubShell";
 
 interface PendingMemory {
@@ -93,6 +94,12 @@ export default function WebsiteAdmissions() {
   // Gallery memories moderation
   const [pendingMemories, setPendingMemories] = useState<PendingMemory[]>([]);
   const [memLoading, setMemLoading] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    | null
+    | { type: "admissionStatus"; student: StudentAdmission; status: "Approved" | "Re-upload Requested" }
+    | { type: "admissionDelete" }
+    | { type: "memory"; mem: PendingMemory; action: "approved" | "declined" | "delete" }
+  >(null);
 
   useEffect(() => {
     const unsubscribe = subscribeToAdmissions((data) => {
@@ -409,7 +416,7 @@ export default function WebsiteAdmissions() {
                   <button
                     type="button"
                     disabled={memLoading}
-                    onClick={() => handleMemoryAction(mem.id, "approved")}
+                    onClick={() => setConfirmAction({ type: "memory", mem, action: "approved" })}
                     className="py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
                   >
                     Approve
@@ -417,7 +424,7 @@ export default function WebsiteAdmissions() {
                   <button
                     type="button"
                     disabled={memLoading}
-                    onClick={() => handleMemoryAction(mem.id, "declined")}
+                    onClick={() => setConfirmAction({ type: "memory", mem, action: "declined" })}
                     className="py-2 rounded-xl bg-amber-100 text-amber-800 text-xs font-bold disabled:opacity-50"
                   >
                     Decline
@@ -425,7 +432,7 @@ export default function WebsiteAdmissions() {
                   <button
                     type="button"
                     disabled={memLoading}
-                    onClick={() => handleMemoryAction(mem.id, "delete")}
+                    onClick={() => setConfirmAction({ type: "memory", mem, action: "delete" })}
                     className="py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold disabled:opacity-50"
                   >
                     Delete
@@ -578,7 +585,13 @@ export default function WebsiteAdmissions() {
                 <button
                   type="button"
                   disabled={actionLoading || freshSelected.status === "Approved"}
-                  onClick={() => handleStatusUpdate(freshSelected.id, "Approved")}
+                  onClick={() =>
+                    setConfirmAction({
+                      type: "admissionStatus",
+                      student: freshSelected,
+                      status: "Approved",
+                    })
+                  }
                   className="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-45"
                 >
                   {actionLoading ? (
@@ -595,7 +608,11 @@ export default function WebsiteAdmissions() {
                     actionLoading || freshSelected.status === "Re-upload Requested"
                   }
                   onClick={() =>
-                    handleStatusUpdate(freshSelected.id, "Re-upload Requested")
+                    setConfirmAction({
+                      type: "admissionStatus",
+                      student: freshSelected,
+                      status: "Re-upload Requested",
+                    })
                   }
                   className="w-full py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-45"
                 >
@@ -691,7 +708,7 @@ export default function WebsiteAdmissions() {
               <button
                 type="button"
                 disabled={actionLoading || deleteConfirmText !== deleteTarget.studentName}
-                onClick={handleDeleteAdmission}
+                onClick={() => setConfirmAction({ type: "admissionDelete" })}
                 className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold disabled:opacity-45"
               >
                 Delete
@@ -700,6 +717,74 @@ export default function WebsiteAdmissions() {
           </div>
         </div>
       )}
+
+      <ErpConfirmModal
+        isOpen={Boolean(confirmAction)}
+        title={
+          confirmAction?.type === "admissionDelete"
+            ? "Permanently Delete Application?"
+            : confirmAction?.type === "admissionStatus"
+              ? confirmAction.status === "Approved"
+                ? "Approve Admission Application?"
+                : "Request Document Re-upload?"
+              : confirmAction?.type === "memory"
+                ? confirmAction.action === "approved"
+                  ? "Approve Gallery Memory?"
+                  : confirmAction.action === "declined"
+                    ? "Decline Gallery Memory?"
+                    : "Delete Gallery Memory?"
+                : "Confirm Action?"
+        }
+        description={
+          confirmAction?.type === "admissionDelete"
+            ? "This permanently deletes the admission application and cannot be undone."
+            : confirmAction?.type === "admissionStatus"
+              ? "This updates the application review status on the admission portal."
+              : confirmAction?.type === "memory"
+                ? confirmAction.action === "approved"
+                  ? "This memory will be published to the school gallery."
+                  : confirmAction.action === "declined"
+                    ? "This memory will be hidden from the school gallery."
+                    : "This permanently removes the submitted gallery memory."
+                : ""
+        }
+        summary={
+          confirmAction?.type === "admissionStatus"
+            ? `${confirmAction.student.studentName} (${confirmAction.student.grade})`
+            : confirmAction?.type === "admissionDelete" && deleteTarget
+              ? `${deleteTarget.studentName} (${deleteTarget.grade})`
+              : confirmAction?.type === "memory"
+                ? `${confirmAction.mem.name}${confirmAction.mem.relationship ? ` • ${confirmAction.mem.relationship}` : ""}`
+                : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone={
+          confirmAction?.type === "admissionDelete" ||
+          (confirmAction?.type === "memory" && confirmAction.action === "delete")
+            ? "danger"
+            : (confirmAction?.type === "admissionStatus" &&
+                  confirmAction.status === "Re-upload Requested") ||
+                (confirmAction?.type === "memory" && confirmAction.action === "declined")
+              ? "warning"
+              : "save"
+        }
+        isBusy={actionLoading || memLoading}
+        onCancel={() => {
+          if (!actionLoading && !memLoading) setConfirmAction(null);
+        }}
+        onConfirm={async () => {
+          if (!confirmAction) return;
+          if (confirmAction.type === "admissionStatus") {
+            await handleStatusUpdate(confirmAction.student.id, confirmAction.status);
+          } else if (confirmAction.type === "admissionDelete") {
+            await handleDeleteAdmission();
+          } else if (confirmAction.type === "memory") {
+            await handleMemoryAction(confirmAction.mem.id, confirmAction.action);
+          }
+          setConfirmAction(null);
+        }}
+      />
     </WebsiteSubShell>
   );
 }

@@ -14,6 +14,7 @@ import {
   deleteContactMessage,
   subscribeToContactMessages,
 } from "@/lib/firebase";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { WebsiteSubShell } from "./WebsiteSubShell";
 
 const formatDate = (isoString: string) => {
@@ -221,35 +222,27 @@ export default function WebsiteMessagesPage() {
       )}
 
       {/* Delete Confirmation Modal */}
-      {confirmDeleteId && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-xl">
-            <h3 className="font-serif font-bold text-base text-slate-900">
-              Delete Message?
-            </h3>
-            <p className="text-xs text-slate-600">
-              This will permanently remove the inquiry from the website inbox.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteId(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={handleConfirmDelete}
-                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold disabled:opacity-50"
-              >
-                {deleting ? "Deleting..." : "Delete"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ErpConfirmModal
+        isOpen={Boolean(confirmDeleteId)}
+        title="Delete Message?"
+        description="This will permanently remove the inquiry from the website inbox."
+        summary={
+          confirmDeleteId
+            ? (() => {
+                const msg = messages.find((m) => m.id === confirmDeleteId);
+                return msg ? `${msg.name} — ${msg.subject || "Contact Inquiry"}` : undefined;
+              })()
+            : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone="danger"
+        isBusy={deleting}
+        onCancel={() => {
+          if (!deleting) setConfirmDeleteId(null);
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </WebsiteSubShell>
   );
 }

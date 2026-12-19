@@ -16,6 +16,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { ErpLayout } from "@/components/ErpLayout";
 import { ErpSelect } from "@/components/ErpSelect";
 import { useToast } from "@/hooks/use-toast";
@@ -203,13 +204,17 @@ export default function ErpStudents() {
   const [errorMsg, setErrorMsg] = useState("");
 
   const isTeacher = user?.role === "teacher" && Boolean(user.assignedGrade);
+  const teacherGradeFilter =
+    user?.assignedGrade?.toUpperCase() === "ALL" ? "All" : user?.assignedGrade || "All";
+  const teacherSectionFilter =
+    user?.assignedSection?.toUpperCase() === "ALL" ? "All" : user?.assignedSection || "All";
   const [myClassOnly, setMyClassOnly] = useState<boolean>(isTeacher);
   const [searchQ, setSearchQ] = useState("");
   const [gradeFilter, setGradeFilter] = useState<string>(
-    isTeacher && user?.assignedGrade ? user.assignedGrade : "All"
+    isTeacher ? teacherGradeFilter : "All"
   );
   const [sectionFilter, setSectionFilter] = useState<string>(
-    isTeacher && user?.assignedSection ? user.assignedSection : "All"
+    isTeacher ? teacherSectionFilter : "All"
   );
 
   // Add/Edit modal state
@@ -228,6 +233,14 @@ export default function ErpStudents() {
   const [downloadingTemplate, setDownloadingTemplate] = useState<"csv" | "xlsx" | null>(null);
   const [csvResult, setCsvResult] = useState<BulkImportResult | null>(null);
   const [csvError, setCsvError] = useState("");
+
+  type StudentConfirmAction =
+    | { type: "saveStudent" }
+    | { type: "toggleStatus"; student: ErpStudent }
+    | { type: "hardDelete"; student: ErpStudent }
+    | { type: "importCsv" };
+  const [confirmAction, setConfirmAction] = useState<StudentConfirmAction | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -384,9 +397,6 @@ export default function ErpStudents() {
   };
 
   const handleHardDelete = async (stu: ErpStudent) => {
-    if (!window.confirm(`Permanently remove ${stu.studentName} (${stu.admissionNo}) from ERP?`)) {
-      return;
-    }
     try {
       await deleteErpStudent(stu.admissionNo, true);
       await loadStudents();
@@ -707,7 +717,7 @@ export default function ErpStudents() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => handleToggleStatus(stu)}
+                        onClick={() => setConfirmAction({ type: "toggleStatus", student: stu })}
                         className="text-xs rounded-lg border-slate-200 text-amber-700 h-8"
                       >
                         <Power className="w-3.5 h-3.5 mr-1" />
@@ -717,7 +727,7 @@ export default function ErpStudents() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => handleHardDelete(stu)}
+                        onClick={() => setConfirmAction({ type: "hardDelete", student: stu })}
                         className="text-xs rounded-lg border-rose-200 text-rose-600 h-8"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -748,7 +758,18 @@ export default function ErpStudents() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveStudent} className="overflow-y-auto p-5 space-y-3.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setModalError("");
+                if (!formData.studentName?.trim() || !formData.birthDate?.trim() || !formData.grade) {
+                  setModalError("Student Name, Date of Birth, and Grade are required.");
+                  return;
+                }
+                setConfirmAction({ type: "saveStudent" });
+              }}
+              className="overflow-y-auto p-5 space-y-3.5"
+            >
               {modalError && (
                 <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
                   {modalError}
@@ -1082,7 +1103,7 @@ export default function ErpStudents() {
               <Button
                 type="button"
                 disabled={(!selectedImportFile && csvRows.length === 0) || importingCsv}
-                onClick={handleCommitCsv}
+                onClick={() => setConfirmAction({ type: "importCsv" })}
                 className="bg-[#244B3C] text-white rounded-xl font-semibold"
               >
                 {importingCsv
@@ -1095,6 +1116,78 @@ export default function ErpStudents() {
           </div>
         </div>
       )}
+
+      <ErpConfirmModal
+        isOpen={Boolean(confirmAction)}
+        title={
+          confirmAction?.type === "saveStudent"
+            ? editingAdmNo
+              ? "Save Student Changes?"
+              : "Create Student Profile?"
+            : confirmAction?.type === "toggleStatus"
+              ? confirmAction.student.status === "Active"
+                ? "Mark Student Inactive?"
+                : "Activate Student?"
+              : confirmAction?.type === "hardDelete"
+                ? "Permanently Delete Student?"
+                : "Import Students to ERP?"
+        }
+        description={
+          confirmAction?.type === "saveStudent"
+            ? editingAdmNo
+              ? "This will update the student's official profile in Firebase."
+              : "This will register a new student and parent ERP login in Firebase."
+            : confirmAction?.type === "toggleStatus"
+              ? "This changes whether the student appears in active rolls and portals."
+              : confirmAction?.type === "hardDelete"
+                ? "This permanently removes the student record from ERP."
+                : "This will bulk-import or update student records in Firebase."
+        }
+        summary={
+          confirmAction?.type === "saveStudent"
+            ? `${formData.studentName || ""} • ${formData.grade || ""} Sec ${formData.section || "A"}`
+            : confirmAction?.type === "toggleStatus" || confirmAction?.type === "hardDelete"
+              ? `${confirmAction.student.studentName} (${confirmAction.student.admissionNo}) — ${confirmAction.student.grade} Sec ${confirmAction.student.section}`
+              : confirmAction?.type === "importCsv"
+                ? csvRows.length > 0
+                  ? `${csvRows.length} student row(s) from ${csvFileName || "CSV"}`
+                  : selectedImportFile?.name || "Selected import file"
+                : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone={
+          confirmAction?.type === "hardDelete"
+            ? "danger"
+            : confirmAction?.type === "toggleStatus" && confirmAction.student.status === "Active"
+              ? "warning"
+              : "save"
+        }
+        isBusy={confirmBusy || savingStudent || importingCsv}
+        onCancel={() => {
+          if (!confirmBusy && !savingStudent && !importingCsv) {
+            setConfirmAction(null);
+          }
+        }}
+        onConfirm={async () => {
+          if (!confirmAction) return;
+          setConfirmBusy(true);
+          try {
+            if (confirmAction.type === "saveStudent") {
+              await handleSaveStudent({ preventDefault: () => {} } as React.FormEvent);
+            } else if (confirmAction.type === "toggleStatus") {
+              await handleToggleStatus(confirmAction.student);
+            } else if (confirmAction.type === "hardDelete") {
+              await handleHardDelete(confirmAction.student);
+            } else if (confirmAction.type === "importCsv") {
+              await handleCommitCsv();
+            }
+          } finally {
+            setConfirmBusy(false);
+            setConfirmAction(null);
+          }
+        }}
+      />
     </ErpLayout>
   );
 }

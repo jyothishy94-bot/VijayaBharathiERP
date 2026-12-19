@@ -17,6 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { ErpLayout } from "@/components/ErpLayout";
+import { ErpConfirmModal, ErpConfirmTone } from "@/components/ErpConfirmModal";
 import { ErpSelect } from "@/components/ErpSelect";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -26,11 +27,18 @@ import {
   ClassAttendanceStudent,
   ClassAttendanceSummaryResponse,
   ErpUser,
+  clearLocalErpDraft,
   fetchClassAttendance,
   fetchClassAttendanceSummary,
+  fetchErpDraft,
+  fetchSchoolContactPhone,
+  getLocalErpDraft,
   getStoredErpToken,
   getStoredErpUser,
+  isAccountDeactivatedError,
   saveClassAttendance,
+  saveErpDraft,
+  saveLocalErpDraft,
 } from "@/lib/erpApi";
 import { VALID_CLASSES } from "@/lib/firebase";
 
@@ -44,6 +52,16 @@ const HOLIDAY_PRESETS = [
 
 const getTodayIso = () => new Date().toLocaleDateString("en-CA");
 const getCurrentMonthIso = () => getTodayIso().slice(0, 7);
+
+function formatAttendanceDateLabel(isoDate: string): string {
+  const parsed = new Date(`${isoDate}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return isoDate;
+  return parsed.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 const getPctBadgeClass = (pct: number, workingDays: number) => {
   if (workingDays === 0) return "bg-slate-100 text-slate-500 border-slate-200";
@@ -65,16 +83,22 @@ export default function ErpAttendance() {
   const isUnassignedTeacher = Boolean(
     isTeacher && (!teacherGrade || !teacherSection)
   );
+  const isGradeLocked = Boolean(
+    isTeacher && teacherGrade && teacherGrade.toUpperCase() !== "ALL"
+  );
+  const isSectionLocked = Boolean(
+    isTeacher && teacherSection && teacherSection !== "ALL"
+  );
 
   const [activeTab, setActiveTab] = useState<"mark" | "report">("mark");
   const [grade, setGrade] = useState<string>(
-    isTeacher ? teacherGrade : "Class 9"
+    isGradeLocked ? teacherGrade : "Class 9"
   );
   const [section, setSection] = useState<string>(
-    isTeacher ? teacherSection : "A"
+    isSectionLocked ? teacherSection : "A"
   );
-  const effectiveGrade = isTeacher ? teacherGrade : grade;
-  const effectiveSection = isTeacher ? teacherSection : section;
+  const effectiveGrade = isGradeLocked ? teacherGrade : grade;
+  const effectiveSection = isSectionLocked ? teacherSection : section;
   const [date, setDate] = useState<string>(getTodayIso);
   const [month, setMonth] = useState<string>(getCurrentMonthIso);
   const [allTimeReport, setAllTimeReport] = useState<boolean>(false);
@@ -83,14 +107,27 @@ export default function ErpAttendance() {
   const [attendanceData, setAttendanceData] = useState<ClassAttendanceResponse | null>(
     null
   );
+  const [schoolPhone, setSchoolPhone] = useState<string>("");
   const [dayType, setDayType] = useState<AttendanceDayType>("working");
   const [holidayReason, setHolidayReason] = useState<string>("");
   const [applyAllClasses, setApplyAllClasses] = useState<boolean>(
     user?.role === "principal"
   );
   const [draftRecords, setDraftRecords] = useState<Record<string, AttendanceStatus>>({});
+  const [draftRestored, setDraftRestored] = useState<boolean>(false);
+  const [isDeactivated, setIsDeactivated] = useState<boolean>(false);
   const [isLoadingDaily, setIsLoadingDaily] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Confirmation modal state
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    summary?: string;
+    confirmLabel: string;
+    tone: ErpConfirmTone;
+    action: () => Promise<void>;
+  } | null>(null);
 
   // Monthly Report state
   const [reportData, setReportData] = useState<ClassAttendanceSummaryResponse | null>(
@@ -99,6 +136,15 @@ export default function ErpAttendance() {
   const [isLoadingReport, setIsLoadingReport] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState("");
+  const draftSyncTimerRef = React.useRef<number | null>(null);
+
+  useEffect(() => {
+    fetchSchoolContactPhone()
+      .then((phone) => {
+        if (phone) setSchoolPhone(phone);
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -110,22 +156,123 @@ export default function ErpAttendance() {
     }
   }, [user, setLocation]);
 
+  const draftScopeKey = `${effectiveGrade}__${effectiveSection}__${date}`;
+
+  const persistAttendanceDraft = (
+    nextRecords: Record<string, AttendanceStatus>,
+    nextDayType: AttendanceDayType,
+    nextHolidayReason: string
+  ) => {
+    if (!user || isUnassignedTeacher || isDeactivated) return;
+    const payload = {
+      dayType: nextDayType,
+      holidayReason: nextHolidayReason,
+      records: nextRecords,
+    };
+    saveLocalErpDraft(user.username, "attendance", draftScopeKey, payload);
+    if (draftSyncTimerRef.current !== null) {
+      window.clearTimeout(draftSyncTimerRef.current);
+    }
+    draftSyncTimerRef.current = window.setTimeout(() => {
+      saveErpDraft("attendance", draftScopeKey, payload).catch((err) => {
+        if (isAccountDeactivatedError(err)) {
+          setIsDeactivated(true);
+        }
+      });
+    }, 650);
+  };
+
   const loadDailyAttendance = async () => {
     if (!user || user.role === "parent" || isUnassignedTeacher) return;
     setIsLoadingDaily(true);
     setErrorMsg("");
+    setDraftRestored(false);
     try {
       const res = await fetchClassAttendance(effectiveGrade, effectiveSection, date);
       setAttendanceData(res);
-      setDayType(res.dayType || "working");
-      setHolidayReason(res.holidayReason || "");
+      if (res.schoolPhone) {
+        setSchoolPhone(res.schoolPhone);
+      }
       const initial: Record<string, AttendanceStatus> = {};
       res.students.forEach((stu) => {
         initial[stu.admissionNo] = stu.status === "Absent" ? "Absent" : "Present";
       });
-      setDraftRecords(initial);
+      let resolvedDayType: AttendanceDayType = res.dayType || "working";
+      let resolvedHolidayReason = res.holidayReason || "";
+      let resolvedRecords = initial;
+
+      const lockedByServer =
+        user.role === "teacher" &&
+        Boolean(res.alreadyMarked || res.lockedForTeacher);
+
+      if (!lockedByServer) {
+        const localDraft = getLocalErpDraft<{
+          dayType?: AttendanceDayType;
+          holidayReason?: string;
+          records?: Record<string, AttendanceStatus>;
+        }>(user.username, "attendance", draftScopeKey);
+
+        let remoteDraft: {
+          data: {
+            dayType?: AttendanceDayType;
+            holidayReason?: string;
+            records?: Record<string, AttendanceStatus>;
+          };
+          updatedAt?: string;
+        } | null = null;
+        if (!localDraft) {
+          remoteDraft = await fetchErpDraft<{
+            dayType?: AttendanceDayType;
+            holidayReason?: string;
+            records?: Record<string, AttendanceStatus>;
+          }>("attendance", draftScopeKey).catch((err) => {
+            if (isAccountDeactivatedError(err)) setIsDeactivated(true);
+            return null;
+          });
+        }
+
+        const draftPayload = localDraft?.data || remoteDraft?.data;
+        if (draftPayload && typeof draftPayload === "object") {
+          if (draftPayload.dayType === "working" || draftPayload.dayType === "holiday") {
+            resolvedDayType = draftPayload.dayType;
+          }
+          if (typeof draftPayload.holidayReason === "string" && draftPayload.holidayReason) {
+            resolvedHolidayReason = draftPayload.holidayReason;
+          }
+          if (draftPayload.records && typeof draftPayload.records === "object") {
+            resolvedRecords = { ...initial };
+            Object.entries(draftPayload.records).forEach(([adm, st]) => {
+              if (adm in resolvedRecords && (st === "Present" || st === "Absent")) {
+                resolvedRecords[adm] = st;
+              }
+            });
+          }
+          setDraftRestored(true);
+        }
+      }
+
+      setDayType(resolvedDayType);
+      setHolidayReason(resolvedHolidayReason);
+      setDraftRecords(resolvedRecords);
     } catch (err: any) {
-      setErrorMsg(err.message || "Failed to load daily roll call.");
+      if (isAccountDeactivatedError(err)) {
+        setIsDeactivated(true);
+        const localDraft = getLocalErpDraft<{
+          dayType?: AttendanceDayType;
+          holidayReason?: string;
+          records?: Record<string, AttendanceStatus>;
+        }>(user.username, "attendance", draftScopeKey);
+        if (localDraft?.data) {
+          if (localDraft.data.dayType) setDayType(localDraft.data.dayType);
+          if (typeof localDraft.data.holidayReason === "string") {
+            setHolidayReason(localDraft.data.holidayReason);
+          }
+          if (localDraft.data.records) setDraftRecords(localDraft.data.records);
+          setDraftRestored(true);
+        }
+      } else {
+        setErrorMsg(err.message || "Failed to load daily roll call.");
+      }
     } finally {
       setIsLoadingDaily(false);
     }
@@ -143,7 +290,11 @@ export default function ErpAttendance() {
       );
       setReportData(res);
     } catch (err: any) {
-      setErrorMsg(err.message || "Failed to load monthly attendance report.");
+      if (isAccountDeactivatedError(err)) {
+        setIsDeactivated(true);
+      } else {
+        setErrorMsg(err.message || "Failed to load monthly attendance report.");
+      }
     } finally {
       setIsLoadingReport(false);
     }
@@ -181,19 +332,25 @@ export default function ErpAttendance() {
   const isLockedForTeacher =
     user.role === "teacher" &&
     Boolean(attendanceData?.alreadyMarked || attendanceData?.lockedForTeacher);
+  const canEditRollCall = !isLockedForTeacher && !isDeactivated;
 
   const setStudentStatus = (admissionNo: string, status: AttendanceStatus) => {
-    if (isLockedForTeacher) return;
-    setDraftRecords((prev) => ({ ...prev, [admissionNo]: status }));
+    if (!canEditRollCall) return;
+    setDraftRecords((prev) => {
+      const next = { ...prev, [admissionNo]: status };
+      persistAttendanceDraft(next, dayType, holidayReason);
+      return next;
+    });
   };
 
   const handleMarkAll = (status: AttendanceStatus) => {
-    if (isLockedForTeacher) return;
+    if (!canEditRollCall) return;
     const next: Record<string, AttendanceStatus> = {};
     students.forEach((stu) => {
       next[stu.admissionNo] = status;
     });
     setDraftRecords(next);
+    persistAttendanceDraft(next, dayType, holidayReason);
   };
 
   const handleSendWhatsApp = (stu: ClassAttendanceStudent) => {
@@ -207,65 +364,115 @@ export default function ErpAttendance() {
       return;
     }
     const cleanPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
-    const msg = `Dear ${stu.guardianName || "Parent"}, your ward ${stu.studentName} (${effectiveGrade} - Section ${effectiveSection}, Adm No: ${stu.admissionNo}) was marked ABSENT on ${date}. Kindly inform the school office if needed. - Vijaya Bharathi EM High School, Madanapalle`;
-    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+    const relation =
+      stu.gender?.toLowerCase() === "male"
+        ? "son"
+        : stu.gender?.toLowerCase() === "female"
+          ? "daughter"
+          : "ward";
+    const parentName = stu.guardianName?.trim() || "Parent";
+    const activeSchoolPhone = (schoolPhone || attendanceData?.schoolPhone || "").trim();
+    const formattedDate = formatAttendanceDateLabel(date);
+    const schoolLine = activeSchoolPhone
+      ? `If your child is not absent or in case of any query, kindly inform the school management or contact ${activeSchoolPhone}.`
+      : `If your child is not absent or in case of any query, kindly inform the school management.`;
+    const message = [
+      `Dear ${parentName},`,
+      ``,
+      `Your ${relation} ${stu.studentName} (${effectiveGrade}, Section ${effectiveSection}) was marked absent on ${formattedDate}.`,
+      ``,
+      schoolLine,
+      ``,
+      `- VIJAYA BHARATHI E.M. HIGH SCHOOL`,
+    ].join("\n");
+    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
     const opened = window.open(url, "_blank", "noopener,noreferrer");
     if (!opened) {
       window.location.href = url;
     }
   };
 
-  const handleSaveHoliday = async () => {
-    if (isLockedForTeacher || isUnassignedTeacher) return;
-    setIsSaving(true);
-    setErrorMsg("");
-    try {
-      const reason = holidayReason.trim() || "School Holiday";
-      const res = await saveClassAttendance({
-        grade: effectiveGrade,
-        section: effectiveSection,
-        date,
-        dayType: "holiday",
-        holidayReason: reason,
-        applyAllClasses: user.role === "principal" ? applyAllClasses : false,
-      });
-      toast({
-        title: "Holiday Saved",
-        description:
-          res.classesUpdated && res.classesUpdated > 1
-            ? `${date} marked as Holiday (${reason}) across ${res.classesUpdated} class/section rosters.`
-            : `${effectiveGrade} – Section ${effectiveSection} (${date}) marked as Holiday: ${reason}.`,
-      });
-      await loadDailyAttendance();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to save holiday.");
-    } finally {
-      setIsSaving(false);
-    }
+  const handleSaveHoliday = () => {
+    if (!canEditRollCall || isUnassignedTeacher) return;
+    const reason = holidayReason.trim() || "School Holiday";
+    setConfirmState({
+      title: "Confirm Save Holiday",
+      description: `Mark ${formatAttendanceDateLabel(date)} as a school holiday?`,
+      summary: `${effectiveGrade} • Section ${effectiveSection} (${date})\nHoliday: ${reason}${user.role === "principal" && applyAllClasses ? "\nApplies to: All Classes & Sections" : ""}`,
+      confirmLabel: "Save Holiday",
+      tone: "warning",
+      action: async () => {
+        setIsSaving(true);
+        setErrorMsg("");
+        try {
+          const res = await saveClassAttendance({
+            grade: effectiveGrade,
+            section: effectiveSection,
+            date,
+            dayType: "holiday",
+            holidayReason: reason,
+            applyAllClasses: user.role === "principal" ? applyAllClasses : false,
+          });
+          clearLocalErpDraft(user.username, "attendance", draftScopeKey);
+          setDraftRestored(false);
+          toast({
+            title: "Holiday Saved",
+            description:
+              res.classesUpdated && res.classesUpdated > 1
+                ? `${date} marked as Holiday (${reason}) across ${res.classesUpdated} class/section rosters.`
+                : `${effectiveGrade} – Section ${effectiveSection} (${date}) marked as Holiday: ${reason}.`,
+          });
+          await loadDailyAttendance();
+        } catch (err: any) {
+          if (isAccountDeactivatedError(err)) {
+            setIsDeactivated(true);
+          } else {
+            setErrorMsg(err.message || "Failed to save holiday.");
+          }
+        } finally {
+          setIsSaving(false);
+        }
+      },
+    });
   };
 
-  const handleSaveAttendance = async () => {
-    if (students.length === 0 || isLockedForTeacher || isUnassignedTeacher) return;
-    setIsSaving(true);
-    setErrorMsg("");
-    try {
-      const res = await saveClassAttendance({
-        grade: effectiveGrade,
-        section: effectiveSection,
-        date,
-        dayType: "working",
-        records: draftRecords,
-      });
-      toast({
-        title: "Attendance Saved",
-        description: `${effectiveGrade} – Section ${effectiveSection} (${date}): ${res.summary?.present ?? 0} Present, ${res.summary?.absent ?? 0} Absent.`,
-      });
-      await loadDailyAttendance();
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to save attendance.");
-    } finally {
-      setIsSaving(false);
-    }
+  const handleSaveAttendance = () => {
+    if (students.length === 0 || !canEditRollCall || isUnassignedTeacher) return;
+    setConfirmState({
+      title: "Confirm Save Attendance",
+      description: `Submit daily attendance for ${effectiveGrade} – Section ${effectiveSection}?`,
+      summary: `Date: ${formatAttendanceDateLabel(date)} (${date})\n${liveCounts.present} Present, ${liveCounts.absent} Absent (${liveCounts.total} Total)`,
+      confirmLabel: "Save Attendance",
+      tone: "save",
+      action: async () => {
+        setIsSaving(true);
+        setErrorMsg("");
+        try {
+          const res = await saveClassAttendance({
+            grade: effectiveGrade,
+            section: effectiveSection,
+            date,
+            dayType: "working",
+            records: draftRecords,
+          });
+          clearLocalErpDraft(user.username, "attendance", draftScopeKey);
+          setDraftRestored(false);
+          toast({
+            title: "Attendance Saved",
+            description: `${effectiveGrade} – Section ${effectiveSection} (${date}): ${res.summary?.present ?? 0} Present, ${res.summary?.absent ?? 0} Absent.`,
+          });
+          await loadDailyAttendance();
+        } catch (err: any) {
+          if (isAccountDeactivatedError(err)) {
+            setIsDeactivated(true);
+          } else {
+            setErrorMsg(err.message || "Failed to save attendance.");
+          }
+        } finally {
+          setIsSaving(false);
+        }
+      },
+    });
   };
 
   return (
@@ -313,11 +520,18 @@ export default function ErpAttendance() {
       {/* Class, Section & Date/Month Selectors */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
         {isTeacher && (
-          <div className="flex items-center justify-between gap-2 pb-1">
+          <div className="flex items-center justify-between gap-2 pb-1 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6EC] border border-amber-200 text-[#244B3C] text-[11px] font-bold">
               <Lock className="w-3 h-3 text-amber-700" />
-              Assigned: {effectiveGrade} • Sec {effectiveSection}
+              Scope:{" "}
+              {teacherGrade.toUpperCase() === "ALL" ? "All Classes" : teacherGrade} •{" "}
+              {teacherSection === "ALL" ? "All Sections" : `Sec ${teacherSection}`}
             </span>
+            {draftRestored && activeTab === "mark" && !isLockedForTeacher && (
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                Draft restored
+              </span>
+            )}
           </div>
         )}
         <div className="grid grid-cols-2 gap-2.5">
@@ -327,13 +541,13 @@ export default function ErpAttendance() {
             </label>
             <ErpSelect
               label="Select Class"
-              disabled={isTeacher}
+              disabled={isGradeLocked}
               value={effectiveGrade}
               onChange={(val) => {
-                if (!isTeacher) setGrade(val);
+                if (!isGradeLocked) setGrade(val);
               }}
               options={
-                isTeacher
+                isGradeLocked
                   ? [{ value: effectiveGrade, label: effectiveGrade }]
                   : VALID_CLASSES.map((g) => ({ value: g, label: g }))
               }
@@ -347,13 +561,13 @@ export default function ErpAttendance() {
             </label>
             <ErpSelect
               label="Select Section"
-              disabled={isTeacher}
+              disabled={isSectionLocked}
               value={effectiveSection}
               onChange={(val) => {
-                if (!isTeacher) setSection(val);
+                if (!isSectionLocked) setSection(val);
               }}
               options={
-                isTeacher
+                isSectionLocked
                   ? [
                       {
                         value: effectiveSection,
@@ -476,8 +690,11 @@ export default function ErpAttendance() {
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  disabled={isLockedForTeacher}
-                  onClick={() => setDayType("working")}
+                  disabled={!canEditRollCall}
+                  onClick={() => {
+                    setDayType("working");
+                    persistAttendanceDraft(draftRecords, "working", holidayReason);
+                  }}
                   className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 disabled:opacity-60 ${
                     dayType === "working"
                       ? "bg-[#F0FDF4] border-[#244B3C] shadow-sm"
@@ -503,14 +720,16 @@ export default function ErpAttendance() {
 
                 <button
                   type="button"
-                  disabled={isLockedForTeacher}
+                  disabled={!canEditRollCall}
                   onClick={() => {
+                    const nextReason = holidayReason.trim()
+                      ? holidayReason
+                      : attendanceData?.isDefaultSunday
+                        ? "Sunday"
+                        : "School Holiday";
                     setDayType("holiday");
-                    if (!holidayReason.trim()) {
-                      setHolidayReason(
-                        attendanceData?.isDefaultSunday ? "Sunday" : "School Holiday"
-                      );
-                    }
+                    setHolidayReason(nextReason);
+                    persistAttendanceDraft(draftRecords, "holiday", nextReason);
                   }}
                   className={`p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 disabled:opacity-60 ${
                     dayType === "holiday"
@@ -571,8 +790,11 @@ export default function ErpAttendance() {
                       <button
                         key={preset}
                         type="button"
-                        disabled={isLockedForTeacher}
-                        onClick={() => setHolidayReason(preset)}
+                        disabled={!canEditRollCall}
+                        onClick={() => {
+                          setHolidayReason(preset);
+                          persistAttendanceDraft(draftRecords, dayType, preset);
+                        }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-60 ${
                           holidayReason.trim() === preset
                             ? "bg-[#F59E0B] border-[#F59E0B] text-white"
@@ -592,9 +814,13 @@ export default function ErpAttendance() {
                   </label>
                   <input
                     type="text"
-                    disabled={isLockedForTeacher}
+                    disabled={!canEditRollCall}
                     value={holidayReason}
-                    onChange={(e) => setHolidayReason(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setHolidayReason(val);
+                      persistAttendanceDraft(draftRecords, dayType, val);
+                    }}
                     placeholder="e.g. Sunday, Festival Holiday, Public Holiday"
                     className="w-full px-3.5 py-2.5 bg-white border border-amber-300 focus:border-[#244B3C] rounded-xl text-sm text-slate-900 outline-none disabled:opacity-60"
                   />
@@ -618,7 +844,7 @@ export default function ErpAttendance() {
                 <div className="space-y-2 pt-1">
                   <button
                     type="button"
-                    disabled={isSaving || isLockedForTeacher}
+                    disabled={isSaving || !canEditRollCall}
                     onClick={handleSaveHoliday}
                     className="w-full py-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-60"
                   >
@@ -704,7 +930,7 @@ export default function ErpAttendance() {
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
-                        disabled={isLockedForTeacher}
+                        disabled={!canEditRollCall}
                         onClick={() => handleMarkAll("Present")}
                         className="py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
@@ -713,7 +939,7 @@ export default function ErpAttendance() {
                       </button>
                       <button
                         type="button"
-                        disabled={isLockedForTeacher}
+                        disabled={!canEditRollCall}
                         onClick={() => handleMarkAll("Absent")}
                         className="py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
@@ -749,7 +975,7 @@ export default function ErpAttendance() {
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                disabled={isLockedForTeacher}
+                                disabled={!canEditRollCall}
                                 onClick={() => setStudentStatus(stu.admissionNo, "Present")}
                                 className={`w-11 h-10 rounded-xl text-xs font-extrabold border transition-all disabled:opacity-75 ${
                                   current === "Present"
@@ -762,7 +988,7 @@ export default function ErpAttendance() {
                               </button>
                               <button
                                 type="button"
-                                disabled={isLockedForTeacher}
+                                disabled={!canEditRollCall}
                                 onClick={() => setStudentStatus(stu.admissionNo, "Absent")}
                                 className={`w-11 h-10 rounded-xl text-xs font-extrabold border transition-all disabled:opacity-75 ${
                                   current === "Absent"
@@ -803,7 +1029,7 @@ export default function ErpAttendance() {
                     <div className="sticky bottom-12 z-20 pt-2">
                       <button
                         type="button"
-                        disabled={isSaving || isLockedForTeacher}
+                        disabled={isSaving || !canEditRollCall}
                         onClick={handleSaveAttendance}
                         className="w-full py-3.5 rounded-2xl bg-[#244B3C] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg disabled:opacity-60"
                       >
@@ -923,6 +1149,25 @@ export default function ErpAttendance() {
       )}
         </>
       )}
+
+      <ErpConfirmModal
+        isOpen={Boolean(confirmState)}
+        title={confirmState?.title || "Confirm Action"}
+        description={confirmState?.description || ""}
+        summary={confirmState?.summary}
+        confirmLabel={confirmState?.confirmLabel || "Confirm"}
+        cancelLabel="Recheck"
+        tone={confirmState?.tone || "save"}
+        isBusy={isSaving}
+        onCancel={() => {
+          if (!isSaving) setConfirmState(null);
+        }}
+        onConfirm={async () => {
+          if (!confirmState) return;
+          await confirmState.action();
+          setConfirmState(null);
+        }}
+      />
     </ErpLayout>
   );
 }

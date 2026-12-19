@@ -14,6 +14,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { getAdminAuthHeaders, getBackendUrl } from "@/lib/firebase";
+import { ErpConfirmModal } from "@/components/ErpConfirmModal";
 import { WebsiteSubShell } from "./WebsiteSubShell";
 
 type MemoryStatus = "pending" | "approved" | "rejected" | "declined";
@@ -84,6 +85,10 @@ export default function WebsiteGalleryMemories() {
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [previewItem, setPreviewItem] = useState<GalleryMemoryItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GalleryMemoryItem | null>(null);
+  const [statusConfirm, setStatusConfirm] = useState<{
+    item: GalleryMemoryItem;
+    nextStatus: "approved" | "rejected";
+  } | null>(null);
 
   const fetchAllMemories = useCallback(async (silent = false) => {
     if (!silent) {
@@ -458,7 +463,7 @@ export default function WebsiteGalleryMemories() {
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => handleUpdateStatus(item, "approved")}
+                      onClick={() => setStatusConfirm({ item, nextStatus: "approved" })}
                       className="flex-1 min-w-[130px] py-2 px-3 rounded-xl bg-[#244B3C] hover:opacity-95 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
                     >
                       {isBusy ? (
@@ -474,7 +479,7 @@ export default function WebsiteGalleryMemories() {
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => handleUpdateStatus(item, "rejected")}
+                      onClick={() => setStatusConfirm({ item, nextStatus: "rejected" })}
                       className="flex-1 min-w-[115px] py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                     >
                       <EyeOff className="w-3.5 h-3.5" />
@@ -543,50 +548,57 @@ export default function WebsiteGalleryMemories() {
         </div>
       )}
 
+      {/* Status Change Confirmation Modal */}
+      <ErpConfirmModal
+        isOpen={Boolean(statusConfirm)}
+        title={
+          statusConfirm?.nextStatus === "approved"
+            ? "Approve & Publish Memory?"
+            : "Hide / Reject Memory?"
+        }
+        description={
+          statusConfirm?.nextStatus === "approved"
+            ? "This memory will become visible on the public school gallery page."
+            : "This memory will be hidden from the public school gallery."
+        }
+        summary={
+          statusConfirm
+            ? `${statusConfirm.item.name}${statusConfirm.item.relationship ? ` • ${statusConfirm.item.relationship}` : ""}`
+            : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone={statusConfirm?.nextStatus === "approved" ? "save" : "warning"}
+        isBusy={Boolean(statusConfirm && busyId === statusConfirm.item.id)}
+        onCancel={() => {
+          if (!busyId) setStatusConfirm(null);
+        }}
+        onConfirm={async () => {
+          if (!statusConfirm) return;
+          await handleUpdateStatus(statusConfirm.item, statusConfirm.nextStatus);
+          setStatusConfirm(null);
+        }}
+      />
+
       {/* Delete Confirmation Modal */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-serif font-bold text-base text-slate-900">
-                Delete Memory
-              </h3>
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Permanently delete the gallery submission from{" "}
-              <strong className="text-slate-900">{deleteTarget.name}</strong>? This
-              cannot be undone.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyId === deleteTarget.id}
-                onClick={handleConfirmDelete}
-                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {busyId === deleteTarget.id && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                )}
-                <span>Delete</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ErpConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        title="Delete Memory?"
+        description="This permanently deletes the gallery submission and cannot be undone."
+        summary={
+          deleteTarget
+            ? `${deleteTarget.name}${deleteTarget.relationship ? ` • ${deleteTarget.relationship}` : ""}`
+            : undefined
+        }
+        confirmLabel="Confirm"
+        cancelLabel="Recheck"
+        tone="danger"
+        isBusy={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        onCancel={() => {
+          if (!busyId) setDeleteTarget(null);
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </WebsiteSubShell>
   );
 }
