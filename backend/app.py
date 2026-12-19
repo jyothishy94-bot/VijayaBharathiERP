@@ -2433,6 +2433,55 @@ def verify_erp_token():
         return None
 
 
+def _check_teacher_class_access(user, grade, section):
+    if user.get("role") != "teacher":
+        return None
+    t_grade = str(user.get("assignedGrade") or "").strip()
+    t_section = str(user.get("assignedSection") or "").strip().upper()
+    if not t_grade or not t_section:
+        return ({"error": "No class and section assigned to this teacher account. Contact Principal."}, 403)
+    if str(grade or "").strip() != t_grade or str(section or "").strip().upper() != t_section:
+        return ({"error": f"Access denied. You are only allowed to access {t_grade} - Section {t_section}."}, 403)
+    return None
+
+
+def _parse_required_teacher_section(raw_section):
+    cleaned = re.sub(r"^SECTION\s*", "", str(raw_section or "").strip().upper())
+    sec = re.sub(r"[^A-Z]", "", cleaned)
+    if sec and sec[0] in ("A", "B", "C", "D"):
+        return sec[0]
+    return ""
+
+
+def _resolve_grade_section_for_user(user, raw_grade, raw_section, default_grade="Class 9", default_section="A"):
+    if user.get("role") == "teacher":
+        g_in = raw_grade if (raw_grade is not None and str(raw_grade).strip()) else user.get("assignedGrade")
+        s_in = raw_section if (raw_section is not None and str(raw_section).strip()) else user.get("assignedSection")
+        grade = _normalize_erp_grade(g_in) or str(g_in or "").strip()
+        section = _normalize_erp_section(s_in) if str(s_in or "").strip() else ""
+        access_err = _check_teacher_class_access(user, grade, section)
+        return grade, section, access_err
+    grade = _normalize_erp_grade(raw_grade or default_grade)
+    section = _normalize_erp_section(raw_section or default_section)
+    return grade, section, None
+
+
+def _verify_student_class_scope(user, student, grade, section):
+    access_err = _check_teacher_class_access(user, grade, section)
+    if access_err:
+        return access_err
+    stu_grade = _normalize_erp_grade(student.get("grade")) or str(student.get("grade") or "").strip()
+    stu_section = _normalize_erp_section(student.get("section") or "A")
+    stu_access_err = _check_teacher_class_access(user, stu_grade, stu_section)
+    if stu_access_err:
+        return stu_access_err
+    if stu_grade != grade or stu_section != section:
+        adm = str(student.get("admissionNo") or "").strip().upper()
+        status = 403 if user.get("role") == "teacher" else 400
+        return ({"error": f"Student {adm} belongs to {stu_grade} - Section {stu_section}, not {grade} - Section {section}."}, status)
+    return None
+
+
 def _get_all_teachers():
     teachers = _load_erp_collection("erp_teachers", ERP_TEACHERS_TMP_FILE)
     teachers.sort(key=lambda t: (str(t.get("name") or "").lower(), str(t.get("username") or "").lower()))
@@ -2666,10 +2715,12 @@ def erp_teachers_collection_route():
     if any(str(t.get("username") or "").strip().lower() == username for t in teachers):
         return jsonify({"error": f"Teacher Login ID '{username}' already exists."}), 409
 
-    assigned_grade = _normalize_erp_grade(raw_grade) if raw_grade else ""
-    if raw_grade and not assigned_grade:
-        return jsonify({"error": f"Invalid assignedGrade: {raw_grade}"}), 400
-    assigned_section = _normalize_erp_section(raw_section) if (assigned_grade or raw_section) else ""
+    assigned_grade = _normalize_erp_grade(raw_grade)
+    if not raw_grade or not assigned_grade:
+        return jsonify({"error": "Assigned Class (assignedGrade) is required and must be a valid class."}), 400
+    assigned_section = _parse_required_teacher_section(raw_section)
+    if not raw_section or not assigned_section:
+        return jsonify({"error": "Assigned Section (assignedSection) is required (A, B, C, or D)."}), 400
 
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     record = {
@@ -2744,20 +2795,24 @@ def erp_teacher_detail_route(username):
 
     if "assignedGrade" in data:
         raw_grade = str(data.get("assignedGrade") or "").strip()
-        if raw_grade:
-            norm_g = _normalize_erp_grade(raw_grade)
-            if not norm_g:
-                return jsonify({"error": f"Invalid assignedGrade: {raw_grade}"}), 400
-            updated["assignedGrade"] = norm_g
-        else:
-            updated["assignedGrade"] = ""
+        norm_g = _normalize_erp_grade(raw_grade)
+        if not raw_grade or not norm_g:
+            return jsonify({"error": "Assigned Class (assignedGrade) is required and must be a valid class."}), 400
+        updated["assignedGrade"] = norm_g
 
     if "assignedSection" in data:
         raw_sec = str(data.get("assignedSection") or "").strip()
-        updated["assignedSection"] = _normalize_erp_section(raw_sec) if raw_sec else ""
+        norm_s = _parse_required_teacher_section(raw_sec)
+        if not raw_sec or not norm_s:
+            return jsonify({"error": "Assigned Section (assignedSection) is required (A, B, C, or D)."}), 400
+        updated["assignedSection"] = norm_s
 
-    if not updated.get("assignedGrade"):
-        updated["assignedSection"] = ""
+    final_grade = _normalize_erp_grade(updated.get("assignedGrade"))
+    final_section = _parse_required_teacher_section(updated.get("assignedSection"))
+    if not final_grade or not final_section:
+        return jsonify({"error": "Both Assigned Class and Assigned Section are required for teacher accounts."}), 400
+    updated["assignedGrade"] = final_grade
+    updated["assignedSection"] = final_section
 
     if "status" in data:
         updated["status"] = (
@@ -2804,6 +2859,25 @@ def erp_students_route():
         status_filter = str(request.args.get("status") or "").strip()
         q = str(request.args.get("q") or "").strip().lower()
 
+        if user.get("role") == "teacher":
+            t_grade = str(user.get("assignedGrade") or "").strip()
+            t_section = str(user.get("assignedSection") or "").strip().upper()
+            req_grade = (
+                (_normalize_erp_grade(grade_filter) or grade_filter)
+                if (grade_filter and grade_filter.lower() != "all")
+                else t_grade
+            )
+            req_section = (
+                _normalize_erp_section(section_filter)
+                if (section_filter and section_filter != "ALL")
+                else t_section
+            )
+            access_err = _check_teacher_class_access(user, req_grade, req_section)
+            if access_err:
+                return jsonify(access_err[0]), access_err[1]
+            grade_filter = t_grade
+            section_filter = t_section
+
         filtered = []
         for stu in students:
             if grade_filter and grade_filter != "All" and stu.get("grade") != grade_filter:
@@ -2825,10 +2899,10 @@ def erp_students_route():
 
         return _no_store_json({"students": filtered, "storage": storage_mode})
 
-    # POST: Create new student (principal or teacher)
+    # POST: Create new student (principal only)
     role = user.get("role")
-    if role not in ("principal", "teacher"):
-        return jsonify({"error": "Forbidden"}), 403
+    if role != "principal":
+        return jsonify({"error": "Only the Principal can create student records."}), 403
 
     data = request.get_json(silent=True) or {}
     student_name = str(data.get("studentName") or "").strip()
@@ -2911,13 +2985,8 @@ def erp_student_detail_route(admission_no):
 
     role = user.get("role")
     if request.method == "PUT":
-        if role not in ("principal", "teacher"):
-            return jsonify({"error": "Forbidden"}), 403
-        if role == "teacher" and user.get("assignedGrade"):
-            if existing.get("grade") != user.get("assignedGrade") or (
-                user.get("assignedSection") and existing.get("section") != user.get("assignedSection")
-            ):
-                return jsonify({"error": "Teachers may only edit students in their assigned class and section."}), 403
+        if role != "principal":
+            return jsonify({"error": "Only the Principal can update student records."}), 403
 
         data = request.get_json(silent=True) or {}
         updated = dict(existing)
@@ -3487,8 +3556,8 @@ def erp_students_import_file():
     user = verify_erp_token()
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
-    if user.get("role") not in ("principal", "teacher"):
-        return jsonify({"error": "Forbidden"}), 403
+    if user.get("role") != "principal":
+        return jsonify({"error": "Only the Principal can import student records."}), 403
 
     _ensure_erp_seeded()
 
@@ -3550,8 +3619,8 @@ def erp_students_bulk():
         return jsonify({"error": "Unauthorized"}), 401
 
     role = user.get("role")
-    if role not in ("principal", "teacher"):
-        return jsonify({"error": "Forbidden"}), 403
+    if role != "principal":
+        return jsonify({"error": "Only the Principal can import student records."}), 403
 
     _ensure_erp_seeded()
     data = request.get_json(silent=True) or {}
@@ -3572,8 +3641,8 @@ def erp_sync_approved_admissions():
     user = verify_erp_token()
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
-    if user.get("role") not in ("principal", "teacher"):
-        return jsonify({"error": "Forbidden"}), 403
+    if user.get("role") != "principal":
+        return jsonify({"error": "Only the Principal can sync admissions."}), 403
 
     admissions = load_admissions()
     try:
@@ -3761,10 +3830,11 @@ def erp_attendance_route():
     _ensure_erp_seeded()
 
     if request.method == "GET":
-        raw_grade = request.args.get("grade") or (user.get("assignedGrade") if role == "teacher" else "") or "Class 9"
-        raw_section = request.args.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
-        grade = _normalize_erp_grade(raw_grade)
-        section = _normalize_erp_section(raw_section)
+        grade, section, access_err = _resolve_grade_section_for_user(
+            user, request.args.get("grade"), request.args.get("section")
+        )
+        if access_err:
+            return jsonify(access_err[0]), access_err[1]
         date_str = _normalize_attendance_date(request.args.get("date"))
 
         if not grade or not section or not date_str:
@@ -3818,10 +3888,11 @@ def erp_attendance_route():
 
     # POST: Upsert daily attendance roll call OR mark Holiday
     data = request.get_json(silent=True) or {}
-    raw_grade = data.get("grade") or (user.get("assignedGrade") if role == "teacher" else "")
-    raw_section = data.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
-    grade = _normalize_erp_grade(raw_grade)
-    section = _normalize_erp_section(raw_section)
+    grade, section, access_err = _resolve_grade_section_for_user(
+        user, data.get("grade"), data.get("section"), default_grade="", default_section="A"
+    )
+    if access_err:
+        return jsonify(access_err[0]), access_err[1]
     date_str = _normalize_attendance_date(data.get("date"))
     day_type = str(data.get("dayType") or "working").strip().lower()
     if day_type not in ("working", "holiday"):
@@ -3946,10 +4017,11 @@ def erp_attendance_summary_route():
 
     _ensure_erp_seeded()
 
-    raw_grade = request.args.get("grade") or (user.get("assignedGrade") if role == "teacher" else "") or "Class 9"
-    raw_section = request.args.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
-    grade = _normalize_erp_grade(raw_grade)
-    section = _normalize_erp_section(raw_section)
+    grade, section, access_err = _resolve_grade_section_for_user(
+        user, request.args.get("grade"), request.args.get("section")
+    )
+    if access_err:
+        return jsonify(access_err[0]), access_err[1]
     raw_month = str(request.args.get("month") or "").strip()
 
     if not grade or not section:
@@ -4037,6 +4109,10 @@ def erp_student_attendance_route(admission_no):
     student = _find_student_by_admission_no(students, target_adm)
     if not student:
         return jsonify({"error": "Student record not found."}), 404
+    if role == "teacher":
+        access_err = _check_teacher_class_access(user, student.get("grade"), student.get("section"))
+        if access_err:
+            return jsonify(access_err[0]), access_err[1]
     target_adm = str(student.get("admissionNo") or target_adm).strip().upper()
 
     month_str = _normalize_attendance_month(request.args.get("month"))
@@ -4220,10 +4296,23 @@ def erp_fees_collection_route():
     }
 
     raw_grade = str(request.args.get("grade") or "").strip()
-    grade_filter = _normalize_erp_grade(raw_grade) if (raw_grade and raw_grade != "All") else ""
+    grade_filter = (_normalize_erp_grade(raw_grade) or raw_grade) if (raw_grade and raw_grade.lower() != "all") else ""
     raw_section = str(request.args.get("section") or "").strip().upper()
     section_filter = _normalize_erp_section(raw_section) if (raw_section and raw_section != "ALL") else ""
     q = str(request.args.get("q") or "").strip().lower()
+
+    if role == "teacher":
+        t_grade = str(user.get("assignedGrade") or "").strip()
+        t_section = str(user.get("assignedSection") or "").strip().upper()
+        access_err = _check_teacher_class_access(
+            user,
+            grade_filter or t_grade,
+            section_filter or t_section,
+        )
+        if access_err:
+            return jsonify(access_err[0]), access_err[1]
+        grade_filter = t_grade
+        section_filter = t_section
 
     student_ledgers = []
     total_expected = 0.0
@@ -4350,8 +4439,8 @@ def erp_fees_payment_route():
     user = verify_erp_token()
     if not user:
         return jsonify({"error": "Unauthorized"}), 401
-    if user.get("role") not in ("principal", "teacher"):
-        return jsonify({"error": "Only Principal or Teaching Staff can record fee payments."}), 403
+    if user.get("role") != "principal":
+        return jsonify({"error": "Only the Principal can collect fees."}), 403
 
     data = request.get_json(silent=True) or {}
     adm_input = str(data.get("admissionNo") or "").strip()
@@ -4579,6 +4668,11 @@ def erp_student_fee_route(admission_no):
     if not student:
         return jsonify({"error": "Student record not found."}), 404
 
+    if role == "teacher":
+        access_err = _check_teacher_class_access(user, student.get("grade"), student.get("section"))
+        if access_err:
+            return jsonify(access_err[0]), access_err[1]
+
     adm_token = _normalize_admission_no_token(student.get("admissionNo"))
     existing = next(
         (d for d in fee_docs if _normalize_admission_no_token(d.get("admissionNo") or d.get("id")) == adm_token),
@@ -4781,10 +4875,11 @@ def erp_exams_marks_route():
 
     if request.method == "GET":
         exam_name = str(request.args.get("examName") or "FA-1").strip() or "FA-1"
-        raw_grade = request.args.get("grade") or (user.get("assignedGrade") if role == "teacher" else "") or "Class 9"
-        raw_section = request.args.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A"
-        grade = _normalize_erp_grade(raw_grade)
-        section = _normalize_erp_section(raw_section)
+        grade, section, access_err = _resolve_grade_section_for_user(
+            user, request.args.get("grade"), request.args.get("section")
+        )
+        if access_err:
+            return jsonify(access_err[0]), access_err[1]
         raw_subject = str(request.args.get("subject") or "Mathematics").strip() or "Mathematics"
 
         if not grade or not section:
@@ -4855,8 +4950,11 @@ def erp_exams_marks_route():
     # POST: Save marks for (examName, grade, section, subject)
     data = request.get_json(silent=True) or {}
     exam_name = str(data.get("examName") or "").strip()
-    grade = _normalize_erp_grade(data.get("grade") or (user.get("assignedGrade") if role == "teacher" else ""))
-    section = _normalize_erp_section(data.get("section") or (user.get("assignedSection") if role == "teacher" else "") or "A")
+    grade, section, access_err = _resolve_grade_section_for_user(
+        user, data.get("grade"), data.get("section"), default_grade="", default_section="A"
+    )
+    if access_err:
+        return jsonify(access_err[0]), access_err[1]
     raw_subject = str(data.get("subject") or "").strip()
 
     if not exam_name or not grade or not section or not raw_subject:
@@ -4951,6 +5049,23 @@ def erp_exams_marks_route():
     if not normalized_marks:
         return jsonify({"error": "Enter marks or mark absent for at least one student."}), 400
 
+    try:
+        all_students = _load_erp_collection("erp_students", ERP_STUDENTS_TMP_FILE)
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
+    students_by_adm = {
+        _normalize_adm(s.get("admissionNo")): s
+        for s in all_students
+        if s.get("admissionNo")
+    }
+    for adm_no in normalized_marks.keys():
+        stu = students_by_adm.get(adm_no)
+        if not stu:
+            return jsonify({"error": f"Student {adm_no} not found."}), 404
+        scope_err = _verify_student_class_scope(user, stu, grade, section)
+        if scope_err:
+            return jsonify(scope_err[0]), scope_err[1]
+
     doc_id = _exam_doc_id(exam_name, grade, section, subject)
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     exam_doc = {
@@ -5006,8 +5121,17 @@ def erp_exams_student_marks_route():
 
         target_adm = str(student.get("admissionNo") or "").strip().upper()
         target_token = _normalize_admission_no_token(target_adm)
-        grade = _normalize_erp_grade(request.args.get("grade") or student.get("grade"))
-        section = _normalize_erp_section(request.args.get("section") or student.get("section") or "A")
+        grade, section, _ = _resolve_grade_section_for_user(
+            user,
+            request.args.get("grade") or student.get("grade"),
+            request.args.get("section") or student.get("section") or "A",
+            default_grade="",
+            default_section="A",
+        )
+
+        scope_err = _verify_student_class_scope(user, student, grade, section)
+        if scope_err:
+            return jsonify(scope_err[0]), scope_err[1]
 
         if not grade or not section:
             return jsonify({"error": "Valid grade and section are required."}), 400
@@ -5086,8 +5210,16 @@ def erp_exams_student_marks_route():
 
     target_adm = str(student.get("admissionNo") or "").strip().upper()
     target_token = _normalize_admission_no_token(target_adm)
-    grade = _normalize_erp_grade(data.get("grade") or student.get("grade"))
-    section = _normalize_erp_section(data.get("section") or student.get("section") or "A")
+    grade, section, _ = _resolve_grade_section_for_user(
+        user,
+        data.get("grade") or student.get("grade"),
+        data.get("section") or student.get("section") or "A",
+        default_grade="",
+        default_section="A",
+    )
+    scope_err = _verify_student_class_scope(user, student, grade, section)
+    if scope_err:
+        return jsonify(scope_err[0]), scope_err[1]
     if not grade or not section:
         return jsonify({"error": "Valid grade and section are required."}), 400
 
@@ -5255,6 +5387,11 @@ def erp_exams_progress_route(admission_no):
     if not student:
         return jsonify({"error": "Student record not found."}), 404
 
+    if role == "teacher":
+        access_err = _check_teacher_class_access(user, student.get("grade"), student.get("section"))
+        if access_err:
+            return jsonify(access_err[0]), access_err[1]
+
     target_adm = str(student.get("admissionNo") or "").strip().upper()
     target_token = _normalize_admission_no_token(target_adm)
     stu_grade = str(student.get("grade") or "")
@@ -5364,6 +5501,7 @@ def erp_exams_progress_route(admission_no):
             "section": stu_section,
             "rollNo": str(student.get("rollNo") or ""),
             "guardianName": str(student.get("guardianName") or ""),
+            "phone": str(student.get("phone") or ""),
         },
         "selectedExam": selected_exam,
         "availableExams": available_exams,

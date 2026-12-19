@@ -62,21 +62,34 @@ export function getStoredErpToken(): string {
   }
 }
 
+export function normalizeErpUser(raw: Partial<ErpUser>): ErpUser {
+  return {
+    username: String(raw.username || ""),
+    role: (raw.role || "parent") as ErpRole,
+    name: String(raw.name || ""),
+    title: String(raw.title || ""),
+    assignedGrade: String(raw.assignedGrade || "").trim(),
+    assignedSection: String(raw.assignedSection || "").trim().toUpperCase(),
+    admissionNo: String(raw.admissionNo || "").trim(),
+  };
+}
+
 export function getStoredErpUser(): ErpUser | null {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(ERP_USER_STORAGE_KEY) : null;
     if (!raw) return null;
-    return JSON.parse(raw) as ErpUser;
+    return normalizeErpUser(JSON.parse(raw) as Partial<ErpUser>);
   } catch {
     return null;
   }
 }
 
 function saveErpSession(token: string, user: ErpUser): void {
+  const normalized = normalizeErpUser(user);
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(ERP_TOKEN_STORAGE_KEY, token);
-      localStorage.setItem(ERP_USER_STORAGE_KEY, JSON.stringify(user));
+      localStorage.setItem(ERP_USER_STORAGE_KEY, JSON.stringify(normalized));
     }
   } catch {
     // Ignore storage quota errors
@@ -125,8 +138,9 @@ export async function erpLoginParent(admissionNo: string, birthDate: string): Pr
   }
 
   const data = await response.json();
-  saveErpSession(data.token, data.user);
-  return data.user as ErpUser;
+  const normalizedUser = normalizeErpUser(data.user || {});
+  saveErpSession(data.token, normalizedUser);
+  return normalizedUser;
 }
 
 export async function erpLoginStaff(username: string, password: string): Promise<ErpUser> {
@@ -145,8 +159,9 @@ export async function erpLoginStaff(username: string, password: string): Promise
   }
 
   const data = await response.json();
-  saveErpSession(data.token, data.user);
-  return data.user as ErpUser;
+  const normalizedUser = normalizeErpUser(data.user || {});
+  saveErpSession(data.token, normalizedUser);
+  return normalizedUser;
 }
 
 export async function getErpMe(): Promise<{ user: ErpUser; summary: ErpSummary }> {
@@ -164,11 +179,12 @@ export async function getErpMe(): Promise<{ user: ErpUser; summary: ErpSummary }
   }
 
   const data = await response.json();
+  const normalizedUser = normalizeErpUser(data.user || {});
   if (data.user) {
     const token = getStoredErpToken();
-    if (token) saveErpSession(token, data.user);
+    if (token) saveErpSession(token, normalizedUser);
   }
-  return { user: data.user, summary: data.summary };
+  return { user: normalizedUser, summary: data.summary };
 }
 
 export async function fetchErpStudents(filters?: {
@@ -802,7 +818,8 @@ export interface ErpStudentProgressResponse {
     grade: string;
     section: string;
     rollNo: string;
-    guardianName: string;
+    guardianName?: string;
+    phone?: string;
   };
   selectedExam: string;
   availableExams: string[];

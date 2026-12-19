@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   Info,
   Loader2,
+  Lock,
   Save,
   Users,
 } from "lucide-react";
@@ -72,15 +73,26 @@ export default function ErpMarks() {
   const { toast } = useToast();
   const [user] = useState<ErpUser | null>(() => getStoredErpUser());
 
+  const isTeacher = user?.role === "teacher";
+  const teacherGrade = isTeacher ? String(user?.assignedGrade || "").trim() : "";
+  const teacherSection = isTeacher
+    ? String(user?.assignedSection || "").trim().toUpperCase()
+    : "";
+  const isUnassignedTeacher = Boolean(
+    isTeacher && (!teacherGrade || !teacherSection)
+  );
+
   const [activeTab, setActiveTab] = useState<"entry" | "preview">("entry");
 
   const [examName, setExamName] = useState<string>("FA-1");
-  const [grade, setGrade] = useState<string>(
-    () => user?.assignedGrade || "Class 9"
+  const [grade, setGrade] = useState<string>(() =>
+    isTeacher ? teacherGrade : "Class 9"
   );
-  const [section, setSection] = useState<string>(
-    () => user?.assignedSection || "A"
+  const [section, setSection] = useState<string>(() =>
+    isTeacher ? teacherSection : "A"
   );
+  const effectiveGrade = isTeacher ? teacherGrade : grade;
+  const effectiveSection = isTeacher ? teacherSection : section;
 
   // Class students list & selected student
   const [classStudents, setClassStudents] = useState<ErpStudent[]>([]);
@@ -113,13 +125,16 @@ export default function ErpMarks() {
 
   // Load students for chosen Class & Section
   const loadClassRoster = useCallback(async () => {
-    if (!user || user.role === "parent") return;
+    if (!user || user.role === "parent" || isUnassignedTeacher) {
+      setIsLoadingStudents(false);
+      return;
+    }
     setIsLoadingStudents(true);
     setErrorMsg("");
     try {
       const list = await fetchErpStudents({
-        grade,
-        section,
+        grade: effectiveGrade,
+        section: effectiveSection,
         status: "Active",
       });
       setClassStudents(list);
@@ -137,7 +152,7 @@ export default function ErpMarks() {
     } finally {
       setIsLoadingStudents(false);
     }
-  }, [user, grade, section]);
+  }, [user, effectiveGrade, effectiveSection, isUnassignedTeacher]);
 
   useEffect(() => {
     loadClassRoster();
@@ -145,7 +160,12 @@ export default function ErpMarks() {
 
   // Load all eligible subjects' marks for selected student + exam
   const loadStudentMarks = useCallback(async () => {
-    if (!user || user.role === "parent" || !selectedStudentAdm) {
+    if (
+      !user ||
+      user.role === "parent" ||
+      isUnassignedTeacher ||
+      !selectedStudentAdm
+    ) {
       setSubjectEntries([]);
       setDraftScores({});
       return;
@@ -155,8 +175,8 @@ export default function ErpMarks() {
     try {
       const data = await fetchStudentAllSubjectMarks(
         examName,
-        grade,
-        section,
+        effectiveGrade,
+        effectiveSection,
         selectedStudentAdm
       );
       setSubjectEntries(data.subjects);
@@ -191,17 +211,17 @@ export default function ErpMarks() {
     } finally {
       setIsLoadingMarks(false);
     }
-  }, [user, examName, grade, section, selectedStudentAdm]);
+  }, [user, examName, effectiveGrade, effectiveSection, selectedStudentAdm, isUnassignedTeacher]);
 
   useEffect(() => {
-    if (activeTab === "entry" && selectedStudentAdm) {
+    if (activeTab === "entry" && selectedStudentAdm && !isUnassignedTeacher) {
       loadStudentMarks();
     }
-  }, [activeTab, selectedStudentAdm, loadStudentMarks]);
+  }, [activeTab, selectedStudentAdm, loadStudentMarks, isUnassignedTeacher]);
 
   // Strictly load the selected exam's Progress Card
   const loadPreviewCard = useCallback(async () => {
-    if (!selectedStudentAdm) {
+    if (!selectedStudentAdm || isUnassignedTeacher) {
       setProgressData(null);
       return;
     }
@@ -221,13 +241,13 @@ export default function ErpMarks() {
     } finally {
       setIsLoadingPreview(false);
     }
-  }, [selectedStudentAdm, examName, toast]);
+  }, [selectedStudentAdm, examName, toast, isUnassignedTeacher]);
 
   useEffect(() => {
-    if (activeTab === "preview" && selectedStudentAdm) {
+    if (activeTab === "preview" && selectedStudentAdm && !isUnassignedTeacher) {
       loadPreviewCard();
     }
-  }, [activeTab, selectedStudentAdm, loadPreviewCard]);
+  }, [activeTab, selectedStudentAdm, loadPreviewCard, isUnassignedTeacher]);
 
   if (!user || user.role === "parent") return null;
 
@@ -407,8 +427,8 @@ export default function ErpMarks() {
     try {
       const res = await saveStudentAllSubjectMarks({
         examName,
-        grade,
-        section,
+        grade: effectiveGrade,
+        section: effectiveSection,
         admissionNo: selectedStudentAdm,
         entries,
       });
@@ -438,8 +458,69 @@ export default function ErpMarks() {
   const savedSubjectCount = subjectEntries.filter((s) => s.alreadyEntered).length;
   const publishedSet = new Set(progressData?.availableExams || []);
 
+  const handleSendProgressWhatsApp = () => {
+    if (!progressData || !activeExamCard) return;
+    const stu = progressData.student;
+    const fallbackStu = classStudents.find(
+      (s) => s.admissionNo === stu.admissionNo
+    );
+    const rawPhone = String(stu.phone || fallbackStu?.phone || "");
+    const rawDigits = rawPhone.replace(/\D/g, "");
+    if (!rawDigits || rawDigits.length < 10) {
+      toast({
+        title: "Parent Phone Missing",
+        description: "No parent phone number registered for this student.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const cleanPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
+    const rollText = stu.rollNo ? String(stu.rollNo) : "—";
+    const subjectLines = activeExamCard.subjects.map((row) => {
+      if (row.absent) {
+        return `• ${row.subject}: AB`;
+      }
+      if (row.hasInternals) {
+        const examPart = row.examScore ?? row.score ?? 0;
+        const intPart = row.internalScore ?? 0;
+        return `• ${row.subject}: ${row.score}/${row.maxMarks} (Exam ${examPart}/${row.examMax} + Int ${intPart}/${row.internalMax}) (${row.grade})`;
+      }
+      return `• ${row.subject}: ${row.score}/${row.maxMarks} (${row.grade})`;
+    });
+
+    const message = [
+      "Vijaya Bharathi English Medium High School, Madanapalle",
+      `Progress Report - ${activeExamCard.examName}`,
+      `Student: ${stu.studentName}`,
+      `Admission No: ${stu.admissionNo} | Roll: ${rollText}`,
+      `Class: ${stu.grade} - Section ${stu.section}`,
+      "",
+      ...subjectLines,
+      "",
+      `Total: ${activeExamCard.totalObtained}/${activeExamCard.totalMax} | Percentage: ${activeExamCard.percentage}% | Grade: ${activeExamCard.overallGrade}`,
+    ].join("\n");
+
+    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+    const opened = window.open(url, "_blank", "noopener,noreferrer");
+    if (!opened) {
+      window.location.href = url;
+    }
+  };
+
   return (
     <ErpLayout user={user} title="LEAP Marks Entry" showBack>
+      {isUnassignedTeacher ? (
+        <div className="bg-[#FDF6EC] border border-amber-300 rounded-2xl p-6 text-center space-y-2.5 shadow-sm">
+          <Lock className="w-9 h-9 text-amber-700 mx-auto" />
+          <p className="text-sm font-bold text-slate-900">
+            Class Assignment Required
+          </p>
+          <p className="text-xs text-slate-700 max-w-sm mx-auto leading-relaxed">
+            No class and section assigned to your account yet. Please contact the Principal.
+          </p>
+        </div>
+      ) : (
+        <>
       {/* Top 2-Tab Switcher */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 shadow-sm print:hidden">
         <button
@@ -470,6 +551,14 @@ export default function ErpMarks() {
 
       {/* Selector Card (Exam, Class, Section, SELECT STUDENT) */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5 print:hidden">
+        {isTeacher && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6EC] border border-amber-200 text-[#244B3C] text-[11px] font-bold">
+              <Lock className="w-3 h-3 text-amber-700" />
+              Assigned: {effectiveGrade} • Sec {effectiveSection}
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2">
           <div>
             <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
@@ -489,9 +578,16 @@ export default function ErpMarks() {
             </label>
             <ErpSelect
               label="Select Class"
-              value={grade}
-              onChange={setGrade}
-              options={CLASS_OPTIONS.map((cls) => ({ value: cls, label: cls }))}
+              disabled={isTeacher}
+              value={effectiveGrade}
+              onChange={(val) => {
+                if (!isTeacher) setGrade(val);
+              }}
+              options={
+                isTeacher
+                  ? [{ value: effectiveGrade, label: effectiveGrade }]
+                  : CLASS_OPTIONS.map((cls) => ({ value: cls, label: cls }))
+              }
               className="px-2.5 py-2 text-xs font-bold"
             />
           </div>
@@ -501,12 +597,24 @@ export default function ErpMarks() {
             </label>
             <ErpSelect
               label="Select Section"
-              value={section}
-              onChange={setSection}
-              options={SECTION_OPTIONS.map((sec) => ({
-                value: sec,
-                label: `Sec ${sec}`,
-              }))}
+              disabled={isTeacher}
+              value={effectiveSection}
+              onChange={(val) => {
+                if (!isTeacher) setSection(val);
+              }}
+              options={
+                isTeacher
+                  ? [
+                      {
+                        value: effectiveSection,
+                        label: `Sec ${effectiveSection}`,
+                      },
+                    ]
+                  : SECTION_OPTIONS.map((sec) => ({
+                      value: sec,
+                      label: `Sec ${sec}`,
+                    }))
+              }
               className="px-2.5 py-2 text-xs font-bold"
             />
           </div>
@@ -514,7 +622,7 @@ export default function ErpMarks() {
 
         <div>
           <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
-            Select Student ({grade} – Section {section})
+            Select Student ({effectiveGrade} – Section {effectiveSection})
           </label>
           {isLoadingStudents ? (
             <div className="px-3 py-2 bg-[#F8FAFC] border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center gap-2">
@@ -523,11 +631,11 @@ export default function ErpMarks() {
             </div>
           ) : classStudents.length === 0 ? (
             <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500">
-              No active students in {grade} – Section {section}.
+              No active students in {effectiveGrade} – Section {effectiveSection}.
             </div>
           ) : (
             <ErpSelect
-              label={`Select Student (${grade} – Sec ${section})`}
+              label={`Select Student (${effectiveGrade} – Sec ${effectiveSection})`}
               value={selectedStudentAdm}
               onChange={setSelectedStudentAdm}
               searchable
@@ -549,8 +657,8 @@ export default function ErpMarks() {
             <Info className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
               {examName.startsWith("FA")
-                ? `${examName}: Subjects /25${isIitEligible(grade, section) ? " • IIT /75" : ""}`
-                : `${examName}: Languages & Math/Soc/Comp (80+20=100) • Physics/Bio (40+10=50)${isIitEligible(grade, section) ? " • IIT /75" : ""}`}
+                ? `${examName}: Subjects /25${isIitEligible(effectiveGrade, effectiveSection) ? " • IIT /75" : ""}`
+                : `${examName}: Languages & Math/Soc/Comp (80+20=100) • Physics/Bio (40+10=50)${isIitEligible(effectiveGrade, effectiveSection) ? " • IIT /75" : ""}`}
             </span>
           </div>
         )}
@@ -568,7 +676,7 @@ export default function ErpMarks() {
           <Users className="w-10 h-10 text-slate-300 mx-auto" />
           <div>
             <p className="text-sm font-bold text-slate-900">
-              No Active Students in {grade} – Section {section}
+              No Active Students in {effectiveGrade} – Section {effectiveSection}
             </p>
             <p className="text-xs text-slate-500 mt-1">
               Add students in Student Directory first to enter exam marks.
@@ -886,9 +994,12 @@ export default function ErpMarks() {
               examCard={activeExamCard}
               compactHeaderActionOnly
               onExportMessage={(msg) => toast({ title: msg })}
+              onSendWhatsApp={handleSendProgressWhatsApp}
             />
           )}
         </div>
+      )}
+        </>
       )}
     </ErpLayout>
   );

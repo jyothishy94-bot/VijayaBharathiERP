@@ -57,13 +57,24 @@ export default function ErpAttendance() {
   const { toast } = useToast();
   const [user] = useState<ErpUser | null>(() => getStoredErpUser());
 
+  const isTeacher = user?.role === "teacher";
+  const teacherGrade = isTeacher ? String(user?.assignedGrade || "").trim() : "";
+  const teacherSection = isTeacher
+    ? String(user?.assignedSection || "").trim().toUpperCase()
+    : "";
+  const isUnassignedTeacher = Boolean(
+    isTeacher && (!teacherGrade || !teacherSection)
+  );
+
   const [activeTab, setActiveTab] = useState<"mark" | "report">("mark");
   const [grade, setGrade] = useState<string>(
-    user?.role === "teacher" && user.assignedGrade ? user.assignedGrade : "Class 9"
+    isTeacher ? teacherGrade : "Class 9"
   );
   const [section, setSection] = useState<string>(
-    user?.role === "teacher" && user.assignedSection ? user.assignedSection : "A"
+    isTeacher ? teacherSection : "A"
   );
+  const effectiveGrade = isTeacher ? teacherGrade : grade;
+  const effectiveSection = isTeacher ? teacherSection : section;
   const [date, setDate] = useState<string>(getTodayIso);
   const [month, setMonth] = useState<string>(getCurrentMonthIso);
   const [allTimeReport, setAllTimeReport] = useState<boolean>(false);
@@ -100,11 +111,11 @@ export default function ErpAttendance() {
   }, [user, setLocation]);
 
   const loadDailyAttendance = async () => {
-    if (!user || user.role === "parent") return;
+    if (!user || user.role === "parent" || isUnassignedTeacher) return;
     setIsLoadingDaily(true);
     setErrorMsg("");
     try {
-      const res = await fetchClassAttendance(grade, section, date);
+      const res = await fetchClassAttendance(effectiveGrade, effectiveSection, date);
       setAttendanceData(res);
       setDayType(res.dayType || "working");
       setHolidayReason(res.holidayReason || "");
@@ -121,13 +132,13 @@ export default function ErpAttendance() {
   };
 
   const loadMonthlyReport = async () => {
-    if (!user || user.role === "parent") return;
+    if (!user || user.role === "parent" || isUnassignedTeacher) return;
     setIsLoadingReport(true);
     setErrorMsg("");
     try {
       const res = await fetchClassAttendanceSummary(
-        grade,
-        section,
+        effectiveGrade,
+        effectiveSection,
         allTimeReport ? "all" : month
       );
       setReportData(res);
@@ -139,13 +150,18 @@ export default function ErpAttendance() {
   };
 
   useEffect(() => {
+    if (isUnassignedTeacher) {
+      setIsLoadingDaily(false);
+      setIsLoadingReport(false);
+      return;
+    }
     if (activeTab === "mark") {
       loadDailyAttendance();
     } else {
       loadMonthlyReport();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, grade, section, date, month, allTimeReport]);
+  }, [activeTab, effectiveGrade, effectiveSection, date, month, allTimeReport, isUnassignedTeacher]);
 
   const students = attendanceData?.students || [];
 
@@ -191,7 +207,7 @@ export default function ErpAttendance() {
       return;
     }
     const cleanPhone = rawDigits.length === 10 ? `91${rawDigits}` : rawDigits;
-    const msg = `Dear ${stu.guardianName || "Parent"}, your ward ${stu.studentName} (${grade} - Section ${section}, Adm No: ${stu.admissionNo}) was marked ABSENT on ${date}. Kindly inform the school office if needed. - Vijaya Bharathi EM High School, Madanapalle`;
+    const msg = `Dear ${stu.guardianName || "Parent"}, your ward ${stu.studentName} (${effectiveGrade} - Section ${effectiveSection}, Adm No: ${stu.admissionNo}) was marked ABSENT on ${date}. Kindly inform the school office if needed. - Vijaya Bharathi EM High School, Madanapalle`;
     const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
     const opened = window.open(url, "_blank", "noopener,noreferrer");
     if (!opened) {
@@ -200,14 +216,14 @@ export default function ErpAttendance() {
   };
 
   const handleSaveHoliday = async () => {
-    if (isLockedForTeacher) return;
+    if (isLockedForTeacher || isUnassignedTeacher) return;
     setIsSaving(true);
     setErrorMsg("");
     try {
       const reason = holidayReason.trim() || "School Holiday";
       const res = await saveClassAttendance({
-        grade,
-        section,
+        grade: effectiveGrade,
+        section: effectiveSection,
         date,
         dayType: "holiday",
         holidayReason: reason,
@@ -218,7 +234,7 @@ export default function ErpAttendance() {
         description:
           res.classesUpdated && res.classesUpdated > 1
             ? `${date} marked as Holiday (${reason}) across ${res.classesUpdated} class/section rosters.`
-            : `${grade} – Section ${section} (${date}) marked as Holiday: ${reason}.`,
+            : `${effectiveGrade} – Section ${effectiveSection} (${date}) marked as Holiday: ${reason}.`,
       });
       await loadDailyAttendance();
     } catch (err: any) {
@@ -229,20 +245,20 @@ export default function ErpAttendance() {
   };
 
   const handleSaveAttendance = async () => {
-    if (students.length === 0 || isLockedForTeacher) return;
+    if (students.length === 0 || isLockedForTeacher || isUnassignedTeacher) return;
     setIsSaving(true);
     setErrorMsg("");
     try {
       const res = await saveClassAttendance({
-        grade,
-        section,
+        grade: effectiveGrade,
+        section: effectiveSection,
         date,
         dayType: "working",
         records: draftRecords,
       });
       toast({
         title: "Attendance Saved",
-        description: `${grade} – Section ${section} (${date}): ${res.summary?.present ?? 0} Present, ${res.summary?.absent ?? 0} Absent.`,
+        description: `${effectiveGrade} – Section ${effectiveSection} (${date}): ${res.summary?.present ?? 0} Present, ${res.summary?.absent ?? 0} Absent.`,
       });
       await loadDailyAttendance();
     } catch (err: any) {
@@ -254,6 +270,18 @@ export default function ErpAttendance() {
 
   return (
     <ErpLayout user={user} title="Daily Attendance" showBack>
+      {isUnassignedTeacher ? (
+        <div className="bg-[#FDF6EC] border border-amber-300 rounded-2xl p-6 text-center space-y-2.5 shadow-sm">
+          <Lock className="w-9 h-9 text-amber-700 mx-auto" />
+          <p className="text-sm font-bold text-slate-900">
+            Class Assignment Required
+          </p>
+          <p className="text-xs text-slate-700 max-w-sm mx-auto leading-relaxed">
+            No class and section assigned to your account yet. Please contact the Principal.
+          </p>
+        </div>
+      ) : (
+        <>
       {/* Top 2-Tab Switcher */}
       <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 shadow-sm">
         <button
@@ -284,6 +312,14 @@ export default function ErpAttendance() {
 
       {/* Class, Section & Date/Month Selectors */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+        {isTeacher && (
+          <div className="flex items-center justify-between gap-2 pb-1">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6EC] border border-amber-200 text-[#244B3C] text-[11px] font-bold">
+              <Lock className="w-3 h-3 text-amber-700" />
+              Assigned: {effectiveGrade} • Sec {effectiveSection}
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2.5">
           <div>
             <label className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
@@ -291,9 +327,16 @@ export default function ErpAttendance() {
             </label>
             <ErpSelect
               label="Select Class"
-              value={grade}
-              onChange={setGrade}
-              options={VALID_CLASSES.map((g) => ({ value: g, label: g }))}
+              disabled={isTeacher}
+              value={effectiveGrade}
+              onChange={(val) => {
+                if (!isTeacher) setGrade(val);
+              }}
+              options={
+                isTeacher
+                  ? [{ value: effectiveGrade, label: effectiveGrade }]
+                  : VALID_CLASSES.map((g) => ({ value: g, label: g }))
+              }
               className="px-3 py-2 text-xs"
             />
           </div>
@@ -304,12 +347,24 @@ export default function ErpAttendance() {
             </label>
             <ErpSelect
               label="Select Section"
-              value={section}
-              onChange={setSection}
-              options={SECTIONS.map((s) => ({
-                value: s,
-                label: `Section ${s}`,
-              }))}
+              disabled={isTeacher}
+              value={effectiveSection}
+              onChange={(val) => {
+                if (!isTeacher) setSection(val);
+              }}
+              options={
+                isTeacher
+                  ? [
+                      {
+                        value: effectiveSection,
+                        label: `Section ${effectiveSection}`,
+                      },
+                    ]
+                  : SECTIONS.map((s) => ({
+                      value: s,
+                      label: `Section ${s}`,
+                    }))
+              }
               className="px-3 py-2 text-xs"
             />
           </div>
@@ -628,7 +683,7 @@ export default function ErpAttendance() {
                     <Users className="w-10 h-10 text-slate-300 mx-auto" />
                     <div>
                       <p className="text-sm font-bold text-slate-900">
-                        No Students in {grade} – Section {section}
+                        No Students in {effectiveGrade} – Section {effectiveSection}
                       </p>
                       <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
                         Add real students in the Student Directory first to start taking daily attendance.
@@ -786,7 +841,7 @@ export default function ErpAttendance() {
           <Users className="w-10 h-10 text-slate-300 mx-auto" />
           <div>
             <p className="text-sm font-bold text-slate-900">
-              No Students in {grade} – Section {section}
+              No Students in {effectiveGrade} – Section {effectiveSection}
             </p>
             <p className="text-xs text-slate-500 mt-1">
               Add students in Student Directory to view monthly attendance percentages.
@@ -865,6 +920,8 @@ export default function ErpAttendance() {
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
     </ErpLayout>
   );

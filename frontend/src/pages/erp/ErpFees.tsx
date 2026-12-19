@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import {
   IndianRupee,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   Receipt,
@@ -97,8 +98,23 @@ export default function ErpFees() {
   const { toast } = useToast();
   const [user] = useState<ErpUser | null>(() => getStoredErpUser());
 
-  const [grade, setGrade] = useState<string>("All");
-  const [section, setSection] = useState<string>("All");
+  const isTeacher = user?.role === "teacher";
+  const teacherGrade = isTeacher ? String(user?.assignedGrade || "").trim() : "";
+  const teacherSection = isTeacher
+    ? String(user?.assignedSection || "").trim().toUpperCase()
+    : "";
+  const isUnassignedTeacher = Boolean(
+    isTeacher && (!teacherGrade || !teacherSection)
+  );
+
+  const [grade, setGrade] = useState<string>(
+    isTeacher ? teacherGrade : "All"
+  );
+  const [section, setSection] = useState<string>(
+    isTeacher ? teacherSection : "All"
+  );
+  const effectiveGrade = isTeacher ? teacherGrade : grade;
+  const effectiveSection = isTeacher ? teacherSection : section;
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const [students, setStudents] = useState<ErpStudentFeeLedger[]>([]);
@@ -198,10 +214,20 @@ export default function ErpFees() {
   }, [user, setLocation]);
 
   const loadFees = useCallback(async () => {
+    if (isUnassignedTeacher) {
+      setStudents([]);
+      setTotals({ totalExpected: 0, totalCollected: 0, totalPending: 0 });
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setErrorMsg("");
     try {
-      const data = await fetchClassFees(grade, section, searchQuery);
+      const data = await fetchClassFees(
+        effectiveGrade,
+        effectiveSection,
+        searchQuery
+      );
       setStudents(data.students);
       setTotals(data.totals);
     } catch (err) {
@@ -211,7 +237,7 @@ export default function ErpFees() {
     } finally {
       setIsLoading(false);
     }
-  }, [grade, section, searchQuery]);
+  }, [effectiveGrade, effectiveSection, searchQuery, isUnassignedTeacher]);
 
   useEffect(() => {
     if (user && user.role !== "parent") {
@@ -222,7 +248,7 @@ export default function ErpFees() {
   if (!user || user.role === "parent") return null;
 
   const isPrincipal = user.role === "principal";
-  const canCollectFees = user.role === "principal" || user.role === "teacher";
+  const canCollectFees = isPrincipal;
 
   const openClassStructureModal = () => {
     setStructureMode("class");
@@ -621,6 +647,18 @@ export default function ErpFees() {
 
   return (
     <ErpLayout user={user} title="Fee Ledger & Receipts" showBack>
+      {isUnassignedTeacher ? (
+        <div className="bg-[#FDF6EC] border border-amber-300 rounded-2xl p-6 text-center space-y-2.5 shadow-sm">
+          <Lock className="w-9 h-9 text-amber-700 mx-auto" />
+          <p className="text-sm font-bold text-slate-900">
+            Class Assignment Required
+          </p>
+          <p className="text-xs text-slate-700 max-w-sm mx-auto leading-relaxed">
+            No class and section assigned to your account yet. Please contact the Principal.
+          </p>
+        </div>
+      ) : (
+        <>
       {/* Top Totals Strip */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm grid grid-cols-3 gap-2 text-center">
         <div>
@@ -651,6 +689,14 @@ export default function ErpFees() {
 
       {/* Filters + Set Fee Button */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm space-y-2.5">
+        {isTeacher && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6EC] border border-amber-200 text-[#244B3C] text-[11px] font-bold">
+              <Lock className="w-3 h-3 text-amber-700" />
+              Assigned: {effectiveGrade} • Sec {effectiveSection}
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2.5">
           <div>
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
@@ -658,12 +704,19 @@ export default function ErpFees() {
             </label>
             <ErpSelect
               label="Select Class"
-              value={grade}
-              onChange={setGrade}
-              options={CLASS_OPTIONS.map((cls) => ({
-                value: cls,
-                label: cls === "All" ? "All Classes" : cls,
-              }))}
+              disabled={isTeacher}
+              value={effectiveGrade}
+              onChange={(val) => {
+                if (!isTeacher) setGrade(val);
+              }}
+              options={
+                isTeacher
+                  ? [{ value: effectiveGrade, label: effectiveGrade }]
+                  : CLASS_OPTIONS.map((cls) => ({
+                      value: cls,
+                      label: cls === "All" ? "All Classes" : cls,
+                    }))
+              }
               className="px-3 py-2 text-xs"
             />
           </div>
@@ -673,12 +726,24 @@ export default function ErpFees() {
             </label>
             <ErpSelect
               label="Select Section"
-              value={section}
-              onChange={setSection}
-              options={["All", "A", "B", "C", "D"].map((sec) => ({
-                value: sec,
-                label: sec === "All" ? "All Sections" : `Section ${sec}`,
-              }))}
+              disabled={isTeacher}
+              value={effectiveSection}
+              onChange={(val) => {
+                if (!isTeacher) setSection(val);
+              }}
+              options={
+                isTeacher
+                  ? [
+                      {
+                        value: effectiveSection,
+                        label: `Section ${effectiveSection}`,
+                      },
+                    ]
+                  : ["All", "A", "B", "C", "D"].map((sec) => ({
+                      value: sec,
+                      label: sec === "All" ? "All Sections" : `Section ${sec}`,
+                    }))
+              }
               className="px-3 py-2 text-xs"
             />
           </div>
@@ -843,7 +908,7 @@ export default function ErpFees() {
       )}
 
       {/* Modal 1: Set Class / Student Fee Structure */}
-      {showStructureModal && (
+      {isPrincipal && showStructureModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
             <div className="bg-[#244B3C] text-white px-4 py-3 flex items-center justify-between">
@@ -976,7 +1041,7 @@ export default function ErpFees() {
       )}
 
       {/* Modal 2: Collect Fee Payment */}
-      {collectTarget && (
+      {isPrincipal && collectTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden my-auto">
             <div className="bg-[#244B3C] text-white px-4 py-3 flex items-center justify-between">
@@ -1250,7 +1315,7 @@ export default function ErpFees() {
       />
 
       {/* Modal 4: Edit Fee Receipt (Principal) */}
-      {editReceiptTarget && (
+      {isPrincipal && editReceiptTarget && (
         <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden my-auto">
             <div className="bg-[#244B3C] text-white px-4 py-3 flex items-center justify-between">
@@ -1410,7 +1475,7 @@ export default function ErpFees() {
       )}
 
       {/* Modal 5: Delete Fee Receipt Confirmation (Principal) */}
-      {deleteReceiptTarget && (
+      {isPrincipal && deleteReceiptTarget && (
         <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
             <div className="bg-[#244B3C] text-white px-4 py-3 flex items-center justify-between">
@@ -1462,6 +1527,8 @@ export default function ErpFees() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </ErpLayout>
   );

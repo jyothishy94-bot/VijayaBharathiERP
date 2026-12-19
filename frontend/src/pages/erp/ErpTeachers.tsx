@@ -126,7 +126,7 @@ export default function ErpTeachers() {
       name: t.name,
       title: t.title || "Class Teacher",
       assignedGrade: t.assignedGrade || "",
-      assignedSection: t.assignedSection || "A",
+      assignedSection: t.assignedSection || "",
       status: t.status === "Inactive" ? "Inactive" : "Active",
     });
     setShowModalPassword(false);
@@ -141,9 +141,21 @@ export default function ErpTeachers() {
     const cleanName = form.name.trim();
     const cleanUsername = form.username.trim().toLowerCase();
     const cleanPassword = form.password.trim();
+    const cleanGrade = form.assignedGrade.trim();
+    const cleanSection = form.assignedSection.trim().toUpperCase();
 
     if (!cleanName) {
       setModalError("Teacher Full Name is required.");
+      return;
+    }
+
+    if (!cleanGrade) {
+      setModalError("Assigned Class is required.");
+      return;
+    }
+
+    if (!cleanSection) {
+      setModalError("Assigned Section is required.");
       return;
     }
 
@@ -164,8 +176,8 @@ export default function ErpTeachers() {
         const updated = await updateErpTeacher(editingUsername, {
           name: cleanName,
           title: form.title.trim() || "Class Teacher",
-          assignedGrade: form.assignedGrade,
-          assignedSection: form.assignedGrade ? form.assignedSection : "",
+          assignedGrade: cleanGrade,
+          assignedSection: cleanSection,
           status: form.status,
           ...(cleanPassword ? { password: cleanPassword } : {}),
         });
@@ -181,8 +193,8 @@ export default function ErpTeachers() {
           password: cleanPassword,
           name: cleanName,
           title: form.title.trim() || "Class Teacher",
-          assignedGrade: form.assignedGrade,
-          assignedSection: form.assignedGrade ? form.assignedSection : "",
+          assignedGrade: cleanGrade,
+          assignedSection: cleanSection,
           status: form.status,
         });
         toast({
@@ -342,9 +354,10 @@ export default function ErpTeachers() {
             const isInactive = t.status === "Inactive";
             const isRevealed = Boolean(revealedPasswords[t.username]);
             const isBusy = busyUsername === t.username;
-            const assignedLabel = t.assignedGrade
-              ? `${t.assignedGrade} – Section ${t.assignedSection || "A"}`
-              : "All Classes";
+            const assignedLabel =
+              t.assignedGrade && t.assignedSection
+                ? `${t.assignedGrade} – Section ${t.assignedSection}`
+                : "Class & Section Required";
 
             return (
               <div
@@ -577,43 +590,46 @@ export default function ErpTeachers() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">
-                    Assigned Class
-                  </label>
-                  <ErpSelect
-                    label="Select Assigned Class"
-                    value={form.assignedGrade}
-                    onChange={(val) =>
-                      setForm({ ...form, assignedGrade: val })
-                    }
-                    options={[
-                      { value: "", label: "All Classes" },
-                      ...VALID_CLASSES.map((g) => ({ value: g, label: g })),
-                    ]}
-                    className="px-3 py-2 text-xs"
-                  />
-                </div>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      Assigned Class *
+                    </label>
+                    <ErpSelect
+                      label="Select Assigned Class"
+                      placeholder="Select Class"
+                      value={form.assignedGrade}
+                      onChange={(val) =>
+                        setForm({ ...form, assignedGrade: val })
+                      }
+                      options={VALID_CLASSES.map((g) => ({ value: g, label: g }))}
+                      className="px-3 py-2 text-xs"
+                    />
+                  </div>
 
-                <div>
-                  <label className="font-semibold text-slate-700 block mb-1">
-                    Assigned Section
-                  </label>
-                  <ErpSelect
-                    label="Select Assigned Section"
-                    disabled={!form.assignedGrade}
-                    value={form.assignedSection}
-                    onChange={(val) =>
-                      setForm({ ...form, assignedSection: val })
-                    }
-                    options={SECTIONS.map((s) => ({
-                      value: s,
-                      label: `Section ${s}`,
-                    }))}
-                    className="px-3 py-2 text-xs"
-                  />
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      Assigned Section *
+                    </label>
+                    <ErpSelect
+                      label="Select Assigned Section"
+                      placeholder="Select Section"
+                      value={form.assignedSection}
+                      onChange={(val) =>
+                        setForm({ ...form, assignedSection: val })
+                      }
+                      options={SECTIONS.map((s) => ({
+                        value: s,
+                        label: `Section ${s}`,
+                      }))}
+                      className="px-3 py-2 text-xs"
+                    />
+                  </div>
                 </div>
+                <p className="text-[11px] text-amber-800 bg-[#FDF6EC] border border-amber-200 rounded-xl px-3 py-2">
+                  Teacher will only be able to view and edit this assigned class &amp; section.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">

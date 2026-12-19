@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Download, Loader2, Printer } from "lucide-react";
+import { Download, Loader2, MessageCircle, Printer } from "lucide-react";
 import schoolLogo from "@assets/VBHS_IX-_D_2025-26_20260520_111509_1779255931201.jpg";
 import {
   ErpProgressExamCard,
@@ -26,11 +26,20 @@ function isSummativeExamCard(examCard: ErpProgressExamCard): boolean {
   );
 }
 
+interface ProgressCardViewProps {
+  student: ErpStudentProgressResponse["student"];
+  examCard: ErpProgressExamCard;
+  compactHeaderActionOnly?: boolean;
+  onExportMessage?: (msg: string) => void;
+  onSendWhatsApp?: () => void;
+}
+
 export function ProgressCardView({
   student,
   examCard,
   compactHeaderActionOnly = false,
   onExportMessage,
+  onSendWhatsApp,
 }: ProgressCardViewProps) {
   const [isExporting, setIsExporting] = useState(false);
   const isSa = isSummativeExamCard(examCard);
@@ -75,20 +84,33 @@ export function ProgressCardView({
             </div>
           </div>
           {compactHeaderActionOnly && (
-            <button
-              type="button"
-              disabled={isExporting}
-              onClick={handleExportPdf}
-              className="px-3 py-1.5 rounded-xl bg-[#244B3C] text-white text-[11px] font-bold flex items-center gap-1.5 print:hidden shrink-0 disabled:opacity-60"
-              aria-label="Download Progress Card PDF"
-            >
-              {isExporting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-1.5 print:hidden shrink-0">
+              {onSendWhatsApp && (
+                <button
+                  type="button"
+                  onClick={onSendWhatsApp}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 shrink-0"
+                  aria-label="Send Progress Card on WhatsApp"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </button>
               )}
-              <span>PDF</span>
-            </button>
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={handleExportPdf}
+                className="px-3 py-1.5 rounded-xl bg-[#244B3C] text-white text-[11px] font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+                aria-label="Download Progress Card PDF"
+              >
+                {isExporting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>PDF</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -268,6 +290,19 @@ export function ProgressCardView({
             </span>
           </div>
         </div>
+
+        {compactHeaderActionOnly && onSendWhatsApp && (
+          <div className="sm:hidden pt-1 print:hidden">
+            <button
+              type="button"
+              onClick={onSendWhatsApp}
+              className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Send on WhatsApp</span>
+            </button>
+          </div>
+        )}
 
         {!compactHeaderActionOnly && (
           <div className="flex flex-col sm:flex-row gap-2 pt-1 print:hidden">
