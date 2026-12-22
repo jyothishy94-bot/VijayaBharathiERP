@@ -31,7 +31,6 @@ import {
   fetchClassAttendance,
   fetchClassAttendanceSummary,
   fetchErpDraft,
-  fetchSchoolContactPhone,
   getLocalErpDraft,
   getStoredErpToken,
   getStoredErpUser,
@@ -107,7 +106,6 @@ export default function ErpAttendance() {
   const [attendanceData, setAttendanceData] = useState<ClassAttendanceResponse | null>(
     null
   );
-  const [schoolPhone, setSchoolPhone] = useState<string>("");
   const [dayType, setDayType] = useState<AttendanceDayType>("working");
   const [holidayReason, setHolidayReason] = useState<string>("");
   const [applyAllClasses, setApplyAllClasses] = useState<boolean>(
@@ -137,14 +135,6 @@ export default function ErpAttendance() {
 
   const [errorMsg, setErrorMsg] = useState("");
   const draftSyncTimerRef = React.useRef<number | null>(null);
-
-  useEffect(() => {
-    fetchSchoolContactPhone()
-      .then((phone) => {
-        if (phone) setSchoolPhone(phone);
-      })
-      .catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     if (!getStoredErpToken() || !user) {
@@ -190,9 +180,6 @@ export default function ErpAttendance() {
     try {
       const res = await fetchClassAttendance(effectiveGrade, effectiveSection, date);
       setAttendanceData(res);
-      if (res.schoolPhone) {
-        setSchoolPhone(res.schoolPhone);
-      }
       const initial: Record<string, AttendanceStatus> = {};
       res.students.forEach((stu) => {
         initial[stu.admissionNo] = stu.status === "Absent" ? "Absent" : "Present";
@@ -371,11 +358,9 @@ export default function ErpAttendance() {
           ? "daughter"
           : "ward";
     const parentName = stu.guardianName?.trim() || "Parent";
-    const activeSchoolPhone = (schoolPhone || attendanceData?.schoolPhone || "").trim();
     const formattedDate = formatAttendanceDateLabel(date);
-    const schoolLine = activeSchoolPhone
-      ? `If your child is not absent or in case of any query, kindly inform the school management or contact ${activeSchoolPhone}.`
-      : `If your child is not absent or in case of any query, kindly inform the school management.`;
+    const schoolLine =
+      "If your child is not absent or in case of any query, kindly inform the school management or contact +91 94405 83566.";
     const message = [
       `Dear ${parentName},`,
       ``,
